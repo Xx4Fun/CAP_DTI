@@ -34,7 +34,7 @@ describe('AdminShell', () => {
     window.history.replaceState({}, '', '/')
   })
 
-  it('renders all 10 evaluator modules in a 1-click flat hierarchy without accordions', () => {
+  it('renders all 11 evaluator modules in a 1-click flat hierarchy without accordions', () => {
     render(<AdminShell user={{ id: 1, name: 'Evaluator', email: 'evaluator@dti.test', role: 'dti_evaluator' }} />)
 
     const navigation = screen.getByRole('navigation', { name: /DTI Admin modules/i })
@@ -43,6 +43,7 @@ describe('AdminShell', () => {
       'Field Monitoring',
       'Consumer Reports',
       'GIS Monitoring',
+      'Anomaly Detection',
       'Price Regulation',
       'Legal Actions',
       'Emergency Protocol',

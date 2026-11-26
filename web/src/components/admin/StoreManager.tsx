@@ -187,6 +187,8 @@ export const StoreManager: React.FC<{ onNavigate?: NavigateTo }> = ({ onNavigate
         stores={filteredStores}
         pinOf={pinOf}
         visitLinks={layerId === 'visit_check' && locationsReady}
+        anomalyClusters={payload?.anomaly_clusters}
+        showClusters={layerId === 'anomaly_risk'}
         selectedStoreId={selectedStoreId}
         centerTrigger={centerTrigger}
         onSelectStore={(store) => {
@@ -276,6 +278,14 @@ export const StoreManager: React.FC<{ onNavigate?: NavigateTo }> = ({ onNavigate
         {layerId === 'visit_check' && payload && !locationsReady && !weekPending && (loadError
           ? <p role="alert" className="gis-note error">Visit locations unavailable. <button type="button" onClick={retry}>Retry</button></p>
           : <p role="status" className="gis-note">Loading visit locations…</p>)}
+
+        {layerId === 'anomaly_risk' && payload && (
+          <p className="gis-note" data-testid="gis-anomaly-summary">
+            {payload.anomaly_clusters && payload.anomaly_clusters.length > 0
+              ? `${payload.anomaly_clusters.length} spatial surge cluster${payload.anomaly_clusters.length === 1 ? '' : 's'} active within 1 km radius.`
+              : 'Showing composite store risk scores from verified field & consumer signals.'}
+          </p>
+        )}
 
         <ul className="gis-legend" aria-label="Map legend">
           {categories.map((category) => (

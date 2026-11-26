@@ -3,15 +3,18 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AnomalySignal;
 use App\Models\MonitoringRecord;
 use App\Models\Store;
 use App\Services\Admin\AdminAuthorizationService;
 use App\Services\Admin\AuditTrailService;
 use App\Services\Admin\SrpCatalogService;
+use App\Services\Anomaly\AnomalyScoringPolicy;
 use App\Support\MonitoringWeek;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 /** One Manila monitoring week of map data: each store's visits, the prices captured on them, and coverage inputs. */
 class GisMonitoringController extends Controller
@@ -50,13 +53,44 @@ class GisMonitoringController extends Controller
             );
         }
 
+        $hasAnomalyTable = Schema::hasTable('anomaly_signals');
+        $activeSignals = $hasAnomalyTable
+            ? AnomalySignal::query()
+                ->whereIn('triage_status', AnomalySignal::ACTIVE_TRIAGE_STATUSES)
+                ->get(['id', 'store_id', 'commodity_name', 'unit', 'source_channel', 'risk_score', 'severity', 'signal_types_json', 'evidence_breakdown_json', 'summary_reason', 'observed_at'])
+            : collect();
+        $signalsByStore = $activeSignals->whereNotNull('store_id')->groupBy('store_id');
+        $anomalyClusters = $activeSignals
+            ->where('source_channel', 'spatial_cluster')
+            ->filter(fn (AnomalySignal $sig) => $sig->observed_at && $sig->observed_at->gte(now()->subDays(AnomalyScoringPolicy::CORROBORATION_WINDOW_DAYS)))
+            ->map(function (AnomalySignal $sig) {
+                $breakdown = $sig->evidence_breakdown_json ?? [];
+
+                return [
+                    'id' => (int) $sig->id,
+                    'commodity_name' => $sig->commodity_name,
+                    'unit' => $sig->unit,
+                    'risk_score' => (int) $sig->risk_score,
+                    'severity' => $sig->severity,
+                    'center_lat' => $breakdown['center_lat'] ?? null,
+                    'center_lng' => $breakdown['center_lng'] ?? null,
+                    'radius_meters' => $breakdown['radius_meters'] ?? AnomalyScoringPolicy::CLUSTER_RADIUS_METERS,
+                    'member_store_ids' => $breakdown['member_store_ids'] ?? [],
+                    'member_store_names' => $breakdown['member_store_names'] ?? [],
+                    'average_flagged_price' => $breakdown['average_flagged_price'] ?? $sig->observed_price,
+                    'summary_reason' => $sig->summary_reason,
+                ];
+            })
+            ->values();
+        $clusterMemberIds = $anomalyClusters->flatMap(fn ($cluster) => $cluster['member_store_ids'] ?? [])->unique()->flip();
+
         $byStore = $records->groupBy('store_id');
         $stores = Store::query()->orderBy('store_name')
             ->withExists([
                 'routineMonitoringRecords as has_prior_routine_visit' => fn ($visits) => $visits->where('finalized_at', '<', $week['starts_at']),
                 'verificationRequests as verification_required' => fn ($requests) => $requests->whereIn('status', ['open', 'claimed']),
             ])->get()
-            ->map(function (Store $store) use ($byStore, $catalog, $withLocations) {
+            ->map(function (Store $store) use ($byStore, $catalog, $withLocations, $signalsByStore, $clusterMemberIds) {
                 $prices = [];
                 $visits = [];
                 foreach ($byStore->get($store->id, []) as $record) {
@@ -91,7 +125,17 @@ class GisMonitoringController extends Controller
                     }
                 }
 
-                return [...$store->toArray(), 'visits' => $visits, 'prices' => array_values($prices)];
+                $storeSignals = $signalsByStore->get($store->id, collect())->sortByDesc('risk_score');
+                $topSignal = $storeSignals->first();
+                $anomalySummary = [
+                    'open_count' => $storeSignals->count(),
+                    'max_risk_score' => $topSignal ? (int) $topSignal->risk_score : 0,
+                    'highest_severity' => $topSignal?->severity,
+                    'signal_types' => $storeSignals->flatMap(fn ($sig) => $sig->signal_types_json ?? [])->unique()->values()->all(),
+                    'in_spatial_cluster' => $clusterMemberIds->has($store->id),
+                ];
+
+                return [...$store->toArray(), 'visits' => $visits, 'prices' => array_values($prices), 'anomaly_summary' => $anomalySummary];
             });
 
         // ponytail: reads every accepted visit's timestamp so SQLite and Postgres agree; group in SQL once visits reach tens of thousands.
@@ -110,6 +154,7 @@ class GisMonitoringController extends Controller
             'locations' => $withLocations,
             'weeks' => $weeks,
             'stores' => $stores,
+            'anomaly_clusters' => $anomalyClusters,
         ]])->withHeaders($withLocations ? ['Cache-Control' => 'private, no-store'] : []);
     }
 }

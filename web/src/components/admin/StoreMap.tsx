@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react'
 import L from 'leaflet'
-import type { GisVisit, StoreRecord } from '../../types/admin'
+import type { AnomalyCluster, GisVisit, StoreRecord } from '../../types/admin'
 import { STATUS_STYLE, buildStorePopupContent, buildVisitPopupContent, getStoreStatusInfo, visitNeedsReview, type PinInfo } from './storeMapUtils'
 
 type MapStore = StoreRecord & { visits?: GisVisit[] }
@@ -15,6 +15,9 @@ export interface StoreMapProps {
   pinOf?: (store: StoreRecord) => PinInfo
   /** Draw each visit that carries coordinates: its GPS point, accuracy circle, and a line to the registered pin. */
   visitLinks?: boolean
+  /** Spatial surge clusters rendered as dashed geographic hotspots when the Anomaly Risk layer is open. */
+  anomalyClusters?: AnomalyCluster[]
+  showClusters?: boolean
   selectedStoreId?: number | null
   centerTrigger?: { storeId: number; timestamp: number } | null
   onSelectStore?: (store: StoreRecord) => void
@@ -103,6 +106,8 @@ export const StoreMap: React.FC<StoreMapProps> = ({
   stores,
   pinOf = getStoreStatusInfo,
   visitLinks = false,
+  anomalyClusters,
+  showClusters = false,
   selectedStoreId,
   centerTrigger,
   onSelectStore,
@@ -116,6 +121,7 @@ export const StoreMap: React.FC<StoreMapProps> = ({
   const markerRef = useRef<L.Marker | null>(null)
   const storeMarkersRef = useRef<Map<number, L.Marker>>(new Map())
   const visitLayersRef = useRef<L.Layer[]>([])
+  const clusterLayersRef = useRef<L.Layer[]>([])
   const hasFittedBoundsRef = useRef(false)
 
   const storesRef = useRef(stores)
@@ -264,6 +270,37 @@ export const StoreMap: React.FC<StoreMapProps> = ({
       hasFittedBoundsRef.current = true
     }
   }, [stores, selectedStoreId, pinOf, visitLinks])
+
+  // Spatial anomaly surge clusters overlay
+  useEffect(() => {
+    clusterLayersRef.current.forEach((layer) => layer.remove())
+    clusterLayersRef.current = []
+    if (!mapInstance.current || !showClusters || !anomalyClusters?.length) return
+
+    for (const cluster of anomalyClusters) {
+      if (cluster.center_lat == null || cluster.center_lng == null) continue
+      const popupEl = document.createElement('div')
+      popupEl.className = 'leaflet-store-popup'
+      const h4 = document.createElement('h4')
+      h4.textContent = `Spatial Surge Cluster · ${cluster.commodity_name || 'Commodity'}`
+      const p1 = document.createElement('p')
+      p1.textContent = `Risk Score ${cluster.risk_score}/100 (${cluster.member_store_names.length} stores within ${Math.round(cluster.radius_meters)} m)`
+      const p2 = document.createElement('p')
+      p2.textContent = cluster.member_store_names.join(', ')
+      popupEl.append(h4, p1, p2)
+
+      const circle = L.circle([Number(cluster.center_lat), Number(cluster.center_lng)], {
+        radius: Number(cluster.radius_meters) || 1000,
+        color: '#dc2626',
+        weight: 2,
+        dashArray: '6 4',
+        fillColor: '#ef4444',
+        fillOpacity: 0.1,
+        className: 'gis-anomaly-cluster-circle',
+      }).bindPopup(popupEl).addTo(mapInstance.current)
+      clusterLayersRef.current.push(circle)
+    }
+  }, [anomalyClusters, showClusters])
 
   // Explicit Center Map trigger handling (runs whenever centerTrigger is updated)
   useEffect(() => {

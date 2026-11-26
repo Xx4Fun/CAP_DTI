@@ -148,6 +148,14 @@ class ConsumerReportAssessment
                 'actor_type' => 'system',
             ]);
             abort_unless($this->audit->recordAs($request, null, 'report.automatically_assessed', $locked, ['category' => $assessment['category'], 'item_count' => count($assessment['items'])]), 503, 'Audit trail is unavailable. Automatic assessment could not be saved.');
+            try {
+                if (\Illuminate\Support\Facades\Schema::hasTable('anomaly_signals')) {
+                    app(\App\Services\Anomaly\AnomalyDetectionEngine::class)->scanForConsumerReport($locked);
+                }
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+
             return $assessment;
         });
     }

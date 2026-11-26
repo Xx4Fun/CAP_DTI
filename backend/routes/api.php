@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AdminOverviewController;
 use App\Http\Controllers\Admin\AdminSessionController;
 use App\Http\Controllers\Admin\AdminSettingsController;
+use App\Http\Controllers\Admin\AnomalyDetectionController;
 use App\Http\Controllers\Admin\AuditEventController;
 use App\Http\Controllers\Admin\EmergencyAdminController;
 use App\Http\Controllers\Admin\LegalNoticeController as AdminLegalNoticeController;
@@ -166,6 +167,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/analytics/options', [TemporalAnalyticsController::class, 'options']);
         Route::get('/analytics/stores/{store}', [TemporalAnalyticsController::class, 'show']);
         Route::get('/gis/monitoring', [GisMonitoringController::class, 'show']);
+        Route::get('/anomalies', [AnomalyDetectionController::class, 'index']);
+        Route::post('/anomalies/scan', [AnomalyDetectionController::class, 'scan']);
+        Route::get('/anomalies/{anomalySignal}', [AnomalyDetectionController::class, 'show']);
+        Route::post('/anomalies/{anomalySignal}/triage', [AnomalyDetectionController::class, 'triage']);
+        Route::post('/anomalies/{anomalySignal}/dispatch-verification', [AnomalyDetectionController::class, 'dispatchVerification']);
+        Route::post('/anomalies/{anomalySignal}/escalate-legal', [AnomalyDetectionController::class, 'escalateLegal']);
         Route::get('/emergencies', [EmergencyAdminController::class, 'index']);
         Route::post('/emergencies', [EmergencyAdminController::class, 'store']);
         Route::get('/emergencies/{emergency}', [EmergencyAdminController::class, 'show']);

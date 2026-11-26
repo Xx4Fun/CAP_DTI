@@ -65,11 +65,35 @@ export interface GisPrice {
   finding_basis?: 'standard_srp' | 'emergency_ceiling' | 'previous_price_spike' | null
 }
 
+export interface GisAnomalySummary {
+  open_count: number
+  max_risk_score: number
+  highest_severity: 'critical' | 'high' | 'medium' | 'low' | null
+  signal_types: string[]
+  in_spatial_cluster: boolean
+}
+
+export interface AnomalyCluster {
+  id: number
+  commodity_name: string | null
+  unit: string | null
+  risk_score: number
+  severity: 'critical' | 'high' | 'medium' | 'low'
+  center_lat: number | null
+  center_lng: number | null
+  radius_meters: number
+  member_store_ids: number[]
+  member_store_names: string[]
+  average_flagged_price: number | null
+  summary_reason: string
+}
+
 export interface GisStoreRecord extends StoreRecord {
   has_prior_routine_visit: boolean
   verification_required: boolean
   visits: GisVisit[]
   prices: GisPrice[]
+  anomaly_summary?: GisAnomalySummary
 }
 
 export interface GisMonitoringPayload {
@@ -78,6 +102,7 @@ export interface GisMonitoringPayload {
   locations: boolean
   weeks: string[]
   stores: GisStoreRecord[]
+  anomaly_clusters?: AnomalyCluster[]
 }
 
 export type ManagedUserRole = 'field_officer' | 'vendor'
@@ -948,4 +973,115 @@ export interface MonitoringImportResultSummary {
   created_stores: number
   created_commodities: number
   learned_aliases: number
+}
+
+export type AnomalySeverity = 'critical' | 'high' | 'medium' | 'low'
+export type AnomalyTriageStatus = 'open' | 'under_review' | 'verification_dispatched' | 'escalated_legal' | 'dismissed'
+export type AnomalySourceChannel = 'field_monitoring' | 'consumer_receipt' | 'cross_source' | 'spatial_cluster' | 'telemetry'
+export type AnomalyDismissOutcome = 'false_positive_ocr' | 'legitimate_market_adjustment' | 'packaging_unit_mismatch' | 'resolved_superseded' | 'other'
+
+export interface AnomalyScoreComponent {
+  code: string
+  label: string
+  points: number
+  detail: string
+}
+
+export interface AnomalySignalRecord {
+  id: number
+  dedup_key: string
+  store_id: number | null
+  srp_id: number | null
+  monitoring_record_id: number | null
+  consumer_report_id: number | null
+  commodity_key: string | null
+  commodity_name: string | null
+  unit: string | null
+  source_channel: AnomalySourceChannel
+  source_type: string | null
+  source_id: number | null
+  observed_at: string
+  observed_price: number | null
+  reference_price: number | null
+  reference_type: string | null
+  historical_anchor_price: number | null
+  peer_median_price: number | null
+  modified_z_score: number | null
+  cumulative_30d_change_percent: number | null
+  risk_score: number
+  severity: AnomalySeverity
+  signal_types_json: string[]
+  evidence_breakdown_json: Record<string, any> & { score_components?: AnomalyScoreComponent[] }
+  summary_reason: string
+  triage_status: AnomalyTriageStatus
+  triage_outcome: string | null
+  triage_notes: string | null
+  triaged_by: number | null
+  triaged_at: string | null
+  linked_verification_request_id: number | null
+  linked_legal_notice_id: number | null
+  detected_at: string
+  store?: Pick<StoreRecord, 'id' | 'store_name' | 'address' | 'latitude' | 'longitude' | 'dti_sec_number' | 'recidivism_index'> | null
+  triager?: { id: number; name: string; email?: string } | null
+  verification_request?: { id: number; status: string; claimed_by?: number | null; claimant?: { id: number; name: string } | null } | null
+  legal_notice?: { id: number; control_number?: string | null; notice_type: 'LOI' | 'SCO'; status: string } | null
+  consumer_report?: { id: number; report_reference: string; status: string; submitted_at?: string } | null
+  monitoring_record?: { id: number; finalized_at: string; protocol_mode?: string | null; protocol_reference?: string | null } | null
+}
+
+export interface AnomalyScanRunRecord {
+  id: number
+  trigger_source: string
+  scanned_field_items: number
+  scanned_consumer_items: number
+  signals_created: number
+  signals_updated: number
+  clusters_detected: number
+  duration_ms: number
+  created_at: string
+}
+
+export interface AnomalySummaryMetrics {
+  active_count: number
+  open_count: number
+  critical_count: number
+  high_count: number
+  corroborated_count: number
+  cluster_count: number
+  precision_metrics: {
+    total_triaged: number
+    confirmed_or_actioned: number
+    dismissed_false_positives: number
+    actionable_precision_percent: number | null
+    avg_triage_hours: number | null
+  }
+  top_stores: Array<{
+    store_id: number
+    store_name: string
+    open_signals: number
+    max_risk_score: number
+    highest_severity: AnomalySeverity
+  }>
+  last_scan: AnomalyScanRunRecord | null
+}
+
+export interface AnomalyPage {
+  data: {
+    data: AnomalySignalRecord[]
+    current_page: number
+    last_page: number
+    per_page: number
+    total: number
+    from: number | null
+    to: number | null
+  }
+  summary: AnomalySummaryMetrics
+}
+
+export interface AnomalySignalDetailPayload {
+  signal: AnomalySignalRecord
+  store_price_series: Array<{ date: string; price: number; is_flagged: boolean }>
+  ewma_band: { available: boolean; sample_size?: number; ewma: number | null; std_dev: number | null; upper_control_limit: number | null }
+  peer_distribution: Array<{ store_id: number; store_name: string; recorded_price: number; observed_at: string; is_subject_store: boolean }>
+  related_signals: Array<Pick<AnomalySignalRecord, 'id' | 'commodity_name' | 'risk_score' | 'severity' | 'source_channel' | 'triage_status' | 'observed_at'>>
 }

@@ -15,6 +15,7 @@ const LazySrpManagementPanel = lazy(() => import('./SrpManagementPanel').then((m
 const SettingsPanel = lazy(() => import('./SettingsPanel').then((module) => ({ default: module.SettingsPanel })))
 const UserManagementPanel = lazy(() => import('./UserManagementPanel').then((module) => ({ default: module.UserManagementPanel })))
 const FieldMonitoringRecords = lazy(() => import('./FieldMonitoringRecords').then((module) => ({ default: module.FieldMonitoringRecords })))
+const LazyAnomalyDetectionPanel = lazy(() => import('./AnomalyDetectionPanel').then((module) => ({ default: module.AnomalyDetectionPanel })))
 
 const PanelLoader = () => (
   <div className="admin-dashboard-workspace" role="status" aria-label="Loading Admin module">
@@ -474,4 +475,12 @@ export function AuditPanel() {
 
 export function FieldMonitoringPanel(props: { onNavigate?: NavigateTo }) {
   return <Suspense fallback={<PanelLoader />}><FieldMonitoringRecords onNavigate={props.onNavigate} /></Suspense>
+}
+
+export function AnomalyDetectionPanel(props: { onNavigate?: NavigateTo }) {
+  return (
+    <Suspense fallback={<PanelLoader />}>
+      <LazyAnomalyDetectionPanel onNavigate={props.onNavigate} />
+    </Suspense>
+  )
 }

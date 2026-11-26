@@ -1,6 +1,6 @@
 import api from './api'
 import { cached } from './responseCache'
-import type { AdminOverviewRecord, AuditRecord, ConsumerReportFilter, ConsumerReportRecord, LegalSignatoryRecord, ConversationSummary, ConversationThread, StoreMessageRecord, FieldVerificationRequestActionRecord, FieldVerificationRequestPage, GisMonitoringPayload, LegalNoticePage, LegalNoticeRecord, LegalNoticeOutcome, ItemDecision, ManagedUserPage, ManagedUserRecord, ManagedUserRole, MonitoringEstablishmentProfile, MonitoringFindingsPage, MonitoringMatrixData, MonitoringPeriodFilter, MonitoringPeriodPreset, MonitoringPriceHistoryPage, MonitoringRecordPage, MonitoringRecordRecord, MonitoringWorkspace, ReceiptEvidenceManifest, RegulatoryEmergencyRecord, RegulatoryEmergencySummary, SrpRecord, StoreRecord, VendorInvitationRecord } from '../types/admin'
+import type { AdminOverviewRecord, AuditRecord, ConsumerReportFilter, ConsumerReportRecord, LegalSignatoryRecord, ConversationSummary, ConversationThread, StoreMessageRecord, FieldVerificationRequestActionRecord, FieldVerificationRequestPage, GisMonitoringPayload, LegalNoticePage, LegalNoticeRecord, LegalNoticeOutcome, ItemDecision, ManagedUserPage, ManagedUserRecord, ManagedUserRole, MonitoringEstablishmentProfile, MonitoringFindingsPage, MonitoringMatrixData, MonitoringPeriodFilter, MonitoringPeriodPreset, MonitoringPriceHistoryPage, MonitoringRecordPage, MonitoringRecordRecord, MonitoringWorkspace, ReceiptEvidenceManifest, RegulatoryEmergencyRecord, RegulatoryEmergencySummary, SrpRecord, StoreRecord, VendorInvitationRecord, AnomalyDismissOutcome, AnomalyPage, AnomalyScanRunRecord, AnomalySeverity, AnomalySignalDetailPayload, AnomalySignalRecord, AnomalySourceChannel, AnomalySummaryMetrics, AnomalyTriageStatus} from '../types/admin'
 import type { BatchSrpUpdatePayload, CreateSrpPayload, ManagedSrpRecord, SrpListFilters, SrpPage, SrpRevisionPayload, SrpRevisionPreview, UpdateSrpMetadataPayload } from '../types/adminSrp'
 
 const data = <T>(response: { data: { data: T } }): T => response.data.data
@@ -342,6 +342,34 @@ export const adminApi = {
     commodities: Array<{ commodity_key: string; commodity_name: string }>
   }> {
     return cached('analytics-options', 60_000, async () => data(await api.get('/admin/analytics/options')))
+  },
+  async getAnomalies(filters: {
+    triage_status?: 'all' | 'active' | AnomalyTriageStatus
+    severity?: 'all' | AnomalySeverity
+    source_channel?: 'all' | AnomalySourceChannel
+    signal_type?: string
+    store_id?: number
+    search?: string
+    period?: '7d' | '30d' | '90d' | 'all'
+    page?: number
+    per_page?: 10 | 25 | 50
+  } = {}): Promise<AnomalyPage> {
+    return (await api.get('/admin/anomalies', { params: filters })).data
+  },
+  async runAnomalyScan(lookbackDays = 60): Promise<{ data: AnomalyScanRunRecord; summary: AnomalySummaryMetrics }> {
+    return (await api.post('/admin/anomalies/scan', { lookback_days: lookbackDays })).data
+  },
+  async getAnomalyDetail(id: number): Promise<AnomalySignalDetailPayload> {
+    return data(await api.get(`/admin/anomalies/${id}`))
+  },
+  async triageAnomaly(id: number, payload: { action: 'mark_review' | 'dismiss'; triage_outcome?: AnomalyDismissOutcome; notes?: string }): Promise<AnomalySignalRecord> {
+    return data(await api.post(`/admin/anomalies/${id}/triage`, payload))
+  },
+  async dispatchAnomalyVerification(id: number, payload: { field_officer_id: number; reason: string }): Promise<{ data: AnomalySignalRecord; verification_request: FieldVerificationRequestActionRecord }> {
+    return (await api.post(`/admin/anomalies/${id}/dispatch-verification`, payload)).data
+  },
+  async escalateAnomalyLegal(id: number, notes?: string): Promise<AnomalySignalRecord> {
+    return data(await api.post(`/admin/anomalies/${id}/escalate-legal`, notes ? { notes } : {}))
   },
   // Short TTL: only de-duplicates the Dashboard and header-badge requests fired together on mount.
   getOverview(): Promise<AdminOverviewRecord> {

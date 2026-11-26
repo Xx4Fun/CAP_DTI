@@ -12,6 +12,7 @@ use App\Models\SrpBulletin;
 use App\Models\Store;
 use App\Models\TemporalInspection;
 use App\Services\Admin\AuditTrailService;
+use App\Services\Anomaly\AnomalyDetectionEngine;
 use App\Services\FieldNotificationService;
 use App\Services\FieldReferenceResolver;
 use App\Support\MonitoringPeriod;
@@ -20,6 +21,7 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -189,6 +191,16 @@ class FieldMonitoringController extends Controller
         }
 
         $onlyDuplicates = collect($results)->every(fn ($result) => $result['status'] === 'duplicate');
+
+        if (! $onlyDuplicates) {
+            try {
+                if (Schema::hasTable('anomaly_signals')) {
+                    app(AnomalyDetectionEngine::class)->scanAll(null, 'field_sync');
+                }
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+        }
 
         return response()->json(['data' => ['results' => $results]], $onlyDuplicates ? 200 : 201);
     }

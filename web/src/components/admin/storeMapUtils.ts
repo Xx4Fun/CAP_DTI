@@ -51,7 +51,7 @@ export const visitDistanceMeters = (store: Pick<StoreRecord, 'latitude' | 'longi
 export const visitNeedsReview = (store: Pick<StoreRecord, 'latitude' | 'longitude'>, visit: GisVisit): boolean =>
   visitDistanceMeters(store, visit) - Number(visit.accuracy_meters ?? 0) > VISIT_REVIEW_METERS
 
-export type LayerId = 'compliance' | 'coverage' | 'prices' | 'visit_check'
+export type LayerId = 'compliance' | 'coverage' | 'prices' | 'visit_check' | 'anomaly_risk'
 export type LayerContext = { commodity: string; week: Pick<GisMonitoringPayload['week'], 'is_current'>; locations: boolean }
 export type LayerCategory = { id: string; label: string; status: PinStatus; chip?: string }
 export type MapLayer = {
@@ -136,6 +136,28 @@ export const MAP_LAYERS: Record<LayerId, MapLayer> = {
       if (store.visits.length === 0) return pin(VISITS[2])
       // Any distant visit marks the store, so a later accurate visit cannot hide an earlier one.
       return pin(store.visits.some((visit) => visitNeedsReview(store, visit)) ? VISITS[1] : VISITS[0])
+    },
+  },
+  anomaly_risk: {
+    id: 'anomaly_risk',
+    label: 'Anomaly Risk',
+    categories: [
+      { id: 'critical', label: 'Critical (75–100)', status: 'red', chip: 'Critical' },
+      { id: 'high', label: 'High (55–74)', status: 'yellow', chip: 'High' },
+      { id: 'watch', label: 'Watch (1–54)', status: 'blue', chip: 'Watch' },
+      { id: 'clear', label: 'No Open Anomalies', status: 'green', chip: 'Clear' },
+    ],
+    pinOf: (store) => {
+      const summary = store.anomaly_summary
+      if (!summary || summary.open_count === 0) {
+        return { category: 'clear', status: 'green', label: 'No Open Anomalies' }
+      }
+      const label = `${summary.open_count} active signal${summary.open_count === 1 ? '' : 's'}`
+      const text = `Score ${summary.max_risk_score}`
+      const badge = summary.in_spatial_cluster ? 'Spatial surge cluster' : undefined
+      if (summary.max_risk_score >= 75) return { category: 'critical', status: 'red', label, text, badge }
+      if (summary.max_risk_score >= 55) return { category: 'high', status: 'yellow', label, text, badge }
+      return { category: 'watch', status: 'blue', label, text, badge }
     },
   },
 }

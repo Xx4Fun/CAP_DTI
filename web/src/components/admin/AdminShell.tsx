@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   MapPin,
+  Radar,
   Menu,
   MessageSquare,
   Receipt,
@@ -23,7 +24,7 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import {
-  AuditPanel, CommunicationsPanel, EmergencyPanel, EstablishmentsAccessPanel, FieldMonitoringPanel,
+  AnomalyDetectionPanel, AuditPanel, CommunicationsPanel, EmergencyPanel, EstablishmentsAccessPanel, FieldMonitoringPanel,
   LegalDraftPanel, OverviewPanel, ReportReviewPanel, SettingsPanelWrapper, SrpManagementPanel, StoreMonitoringPanel,
 } from './AdminPanels'
 import { adminApi } from '../../services/adminApi'
@@ -33,6 +34,7 @@ export type ModuleId =
   | 'overview'
   | 'consumer_reports'
   | 'field_monitoring'
+  | 'anomaly_detection'
   | 'establishments_access'
   | 'gis_monitoring'
   | 'communications'
@@ -69,6 +71,7 @@ const navSections: NavSectionConfig[] = [
       { id: 'field_monitoring', icon: Activity, label: 'Field Monitoring' },
       { id: 'consumer_reports', icon: Receipt, label: 'Consumer Reports' },
       { id: 'gis_monitoring', icon: MapPin, label: 'GIS Monitoring' },
+      { id: 'anomaly_detection', icon: Radar, label: 'Anomaly Detection' },
     ],
   },
   {
@@ -95,6 +98,7 @@ const panels: Record<ModuleId, { title: string; description: string; component: 
   field_monitoring: { title: 'Field Monitoring', description: 'Review accepted officer visits and their validation evidence.', component: FieldMonitoringPanel },
   establishments_access: { title: 'User Management', description: 'Manage vendor and DTI Field Monitoring accounts, credentials, and access status.', component: EstablishmentsAccessPanel },
   gis_monitoring: { title: 'GIS Monitoring', description: 'Map establishments by compliance, weekly coverage, commodity prices, and visit location.', component: StoreMonitoringPanel },
+  anomaly_detection: { title: 'Anomaly Detection', description: 'Evaluate field and consumer price anomalies using statistical outliers, 30-day velocity, cross-source divergence, and GIS clusters.', component: AnomalyDetectionPanel },
   communications: { title: 'Store Communications', description: 'Message linked vendors and follow each store’s LOI/SCO notices in one thread.', component: CommunicationsPanel },
   price_regulation: { title: 'Price Regulation', description: 'Preview and append dated SRP versions. Existing versions remain unchanged.', component: SrpManagementPanel },
   legal_actions: { title: 'Legal Actions', description: 'Prepare regulatory notices under the currently configured policy safeguards.', component: LegalDraftPanel },
@@ -107,6 +111,7 @@ const allowedModules = new Set<ModuleId>(Object.keys(panels) as ModuleId[])
 const legacyModuleAliases: Record<string, ModuleId> = {
   reports: 'consumer_reports',
   analytics: 'gis_monitoring',
+  anomalies: 'anomaly_detection',
   stores: 'establishments_access',
   store_registration: 'establishments_access',
   store_monitoring: 'gis_monitoring',

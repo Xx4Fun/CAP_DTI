@@ -338,4 +338,38 @@ describe('CartoDB Light StoreMap and StoreManager', () => {
     await user.click(screen.getByRole('button', { name: 'Register establishment' }))
     expect((vi.mocked(api.post).mock.calls.at(-1)![1] as FormData).has('image')).toBe(false)
   })
+
+  it('renders Anomaly Risk layer pins and spatial surge clusters cleanly', async () => {
+    const stores = [
+      {
+        id: 1, store_name: 'High Risk Store', address: 'Market', latitude: 10.7424, longitude: 121.9406,
+        is_active: true, is_verified: true, is_public: true,
+        anomaly_summary: { open_count: 2, max_risk_score: 85, highest_severity: 'critical' as const, signal_types: ['SRP_BREACH'], in_spatial_cluster: true },
+      },
+      {
+        id: 2, store_name: 'Normal Store', address: 'Real St', latitude: 10.745, longitude: 121.942,
+        is_active: true, is_verified: true, is_public: true,
+        anomaly_summary: { open_count: 0, max_risk_score: 0, highest_severity: null, signal_types: [], in_spatial_cluster: false },
+      },
+    ]
+    const clusters = [{
+      id: 99, commodity_name: 'Rice', unit: '1kg', risk_score: 65, severity: 'high' as const,
+      center_lat: 10.743, center_lng: 121.941, radius_meters: 1000,
+      member_store_ids: [1, 2], member_store_names: ['High Risk Store', 'Normal Store'],
+      average_flagged_price: 54.0, summary_reason: 'Spatial cluster detected',
+    }]
+    const { MAP_LAYERS } = await import('./storeMapUtils')
+    const { container } = render(
+      <StoreMap
+        stores={stores}
+        pinOf={(s) => MAP_LAYERS.anomaly_risk.pinOf(s as never, { commodity: '', week: { is_current: true }, locations: false })}
+        anomalyClusters={clusters}
+        showClusters
+      />,
+    )
+
+    expect(container.querySelector('.store-pin-text')).toHaveTextContent('Score 85')
+    expect(container.querySelector('.store-pin-badge')).toHaveAccessibleName('Spatial surge cluster')
+    expect(container.querySelectorAll('.gis-anomaly-cluster-circle')).toHaveLength(1)
+  })
 })
