@@ -24,6 +24,8 @@ vi.mock('../../services/adminApi', () => ({
 
 const sampleSummary = {
   active_count: 2,
+  priority_count: 2,
+  unique_issue_count: 1,
   open_count: 2,
   critical_count: 1,
   high_count: 1,
@@ -124,14 +126,36 @@ describe('AnomalyDetectionPanel', () => {
     } as never)
   })
 
-  it('renders KPI intelligence strip, ranked anomaly table, and supports manual rescan', async () => {
+  it('renders KPI intelligence strip, clean dropdown filters, concise table chips, and supports manual rescan', async () => {
     const user = userEvent.setup()
     render(<><AnomalyDetectionPanel /><AdminToastHost /></>)
 
     expect(await screen.findByText('Public Market Stall')).toBeInTheDocument()
     expect(screen.getByText('75.0%')).toBeInTheDocument()
     expect(screen.getByText('Score 84')).toBeInTheDocument()
-    expect(within(screen.getByRole('table')).getByText('30-Day Cumulative Creep')).toBeInTheDocument()
+
+    const table = screen.getByRole('table')
+    expect(within(table).getByText('Above SRP Baseline')).toBeInTheDocument()
+    expect(within(table).getByText('30-Day Cumulative Creep')).toBeInTheDocument()
+    expect(within(table).getByText('+1 more')).toBeInTheDocument()
+
+    await waitFor(() => expect(adminApi.getAnomalies).toHaveBeenCalledWith(expect.objectContaining({
+      triage_status: 'active',
+      severity: 'priority',
+      deduplicate: 'latest_item',
+    })))
+
+    // Test dropdown status filter + expandable More Filters drawer
+    await user.selectOptions(screen.getByLabelText('Filter by triage status'), 'dismissed')
+    await waitFor(() => expect(adminApi.getAnomalies).toHaveBeenCalledWith(expect.objectContaining({
+      triage_status: 'dismissed',
+    })))
+
+    await user.click(screen.getByRole('button', { name: /More Filters/i }))
+    await user.selectOptions(screen.getByLabelText('Filter by queue grouping'), 'none')
+    await waitFor(() => expect(adminApi.getAnomalies).toHaveBeenCalledWith(expect.objectContaining({
+      deduplicate: 'none',
+    })))
 
     await user.click(screen.getByRole('button', { name: /Run Anomaly Scan/i }))
     await waitFor(() => expect(adminApi.runAnomalyScan).toHaveBeenCalledWith(60))

@@ -318,4 +318,38 @@ class AnomalyDetectionWorkflowTest extends TestCase
         Sanctum::actingAs($this->officer, ['field-monitoring']);
         $this->getJson('/api/admin/anomalies')->assertForbidden();
     }
+
+    public function test_index_supports_priority_severity_and_latest_item_deduplication_filters(): void
+    {
+        $rice = SrpBulletin::create([
+            'commodity_name' => 'Regular Rice',
+            'commodity_key' => 'regular-rice-1kg',
+            'unit' => '1kg',
+            'baseline_price' => 45.00,
+            'effective_date' => '2026-01-01',
+            'is_active' => true,
+        ]);
+        $store = $this->createStore('Central Store');
+
+        // Clean anchor + two breaches on the same store+commodity (High & Critical) plus one Low GPS drift
+        $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-01 09:00', 'Asia/Manila'), 45.00, null, false, 45.00);
+        $rec1 = $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-10 09:00', 'Asia/Manila'), 56.00, 45.00, true, 45.00);
+        $rec2 = $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-24 09:00', 'Asia/Manila'), 68.00, 56.00, true, 45.00);
+        // Off-pin visit triggers low GPS drift telemetry
+        $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-25 09:00', 'Asia/Manila'), 45.00, null, false, 45.00, 10.748, 121.945);
+
+        Sanctum::actingAs($this->evaluator, ['dti-admin']);
+        $this->postJson('/api/admin/anomalies/scan')->assertOk();
+
+        // Full active queue includes low telemetry signal + both weekly breaches
+        $allActive = $this->getJson('/api/admin/anomalies?triage_status=active')->assertOk();
+        $this->assertSame(3, $allActive->json('data.total'));
+
+        // Priority + latest_item keeps only the newest high/critical breach for Central Store + Regular Rice
+        $filtered = $this->getJson('/api/admin/anomalies?triage_status=active&severity=priority&deduplicate=latest_item')->assertOk();
+        $this->assertSame(1, $filtered->json('data.total'));
+        $this->assertSame($rec2->id, $filtered->json('data.data.0.monitoring_record_id'));
+        $this->assertSame(2, $filtered->json('summary.priority_count'));
+        $this->assertSame(2, $filtered->json('summary.unique_issue_count'));
+    }
 }

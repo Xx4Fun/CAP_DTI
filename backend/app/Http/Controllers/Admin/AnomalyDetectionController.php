@@ -28,12 +28,13 @@ class AnomalyDetectionController extends Controller
 
         $filters = $request->validate([
             'triage_status' => ['nullable', Rule::in(['all', 'active', 'open', 'under_review', 'verification_dispatched', 'escalated_legal', 'dismissed'])],
-            'severity' => ['nullable', Rule::in(['all', 'critical', 'high', 'medium', 'low'])],
+            'severity' => ['nullable', Rule::in(['all', 'priority', 'critical', 'high', 'medium', 'low'])],
             'source_channel' => ['nullable', Rule::in(['all', 'field_monitoring', 'consumer_receipt', 'cross_source', 'spatial_cluster', 'telemetry'])],
             'signal_type' => ['nullable', 'string', 'max:64'],
             'store_id' => ['nullable', 'integer', 'exists:stores,id'],
             'search' => ['nullable', 'string', 'max:255'],
             'period' => ['nullable', Rule::in(['7d', '30d', '90d', 'all'])],
+            'deduplicate' => ['nullable', Rule::in(['none', 'latest_item'])],
             'per_page' => ['nullable', 'integer', Rule::in([10, 25, 50])],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
@@ -55,8 +56,11 @@ class AnomalyDetectionController extends Controller
             $query->where('triage_status', $triageFilter);
         }
 
-        if (($filters['severity'] ?? 'all') !== 'all') {
-            $query->where('severity', $filters['severity']);
+        $severityFilter = $filters['severity'] ?? 'all';
+        if ($severityFilter === 'priority') {
+            $query->whereIn('severity', ['critical', 'high']);
+        } elseif ($severityFilter !== 'all') {
+            $query->where('severity', $severityFilter);
         }
         if (($filters['source_channel'] ?? 'all') !== 'all') {
             $query->where('source_channel', $filters['source_channel']);
@@ -68,10 +72,11 @@ class AnomalyDetectionController extends Controller
             $query->where('store_id', $filters['store_id']);
         }
         if ($search = trim((string) ($filters['search'] ?? ''))) {
+            $like = DB::getDriverName() === 'pgsql' ? 'ilike' : 'like';
             $query->where(fn ($nested) => $nested
-                ->where('commodity_name', 'like', "%{$search}%")
-                ->orWhere('summary_reason', 'like', "%{$search}%")
-                ->orWhereHas('store', fn ($sq) => $sq->where('store_name', 'like', "%{$search}%")->orWhere('address', 'like', "%{$search}%"))
+                ->where('commodity_name', $like, "%{$search}%")
+                ->orWhere('summary_reason', $like, "%{$search}%")
+                ->orWhereHas('store', fn ($sq) => $sq->where('store_name', $like, "%{$search}%")->orWhere('address', $like, "%{$search}%"))
             );
         }
 
@@ -84,6 +89,30 @@ class AnomalyDetectionController extends Controller
                 default => 30,
             };
             $query->where('observed_at', '>=', now()->subDays($days));
+        }
+
+        if (($filters['deduplicate'] ?? 'none') === 'latest_item') {
+            $keptIds = [];
+            $seenKeys = [];
+            $candidates = (clone $query)
+                ->orderByDesc('observed_at')
+                ->orderByDesc('risk_score')
+                ->orderByDesc('id')
+                ->get(['id', 'store_id', 'commodity_key', 'source_channel', 'dedup_key']);
+
+            foreach ($candidates as $row) {
+                $groupKey = $this->issueGroupKey($row);
+                if (! isset($seenKeys[$groupKey])) {
+                    $seenKeys[$groupKey] = true;
+                    $keptIds[] = $row->id;
+                }
+            }
+
+            if ($keptIds === []) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('id', $keptIds);
+            }
         }
 
         $page = $query->orderByDesc('risk_score')->orderByDesc('observed_at')->orderByDesc('id')
@@ -396,6 +425,8 @@ class AnomalyDetectionController extends Controller
 
         return [
             'active_count' => $active->count(),
+            'priority_count' => $active->whereIn('severity', ['critical', 'high'])->count(),
+            'unique_issue_count' => $active->map(fn (AnomalySignal $row) => $this->issueGroupKey($row))->unique()->count(),
             'open_count' => $active->whereIn('triage_status', [AnomalySignal::STATUS_OPEN, AnomalySignal::STATUS_UNDER_REVIEW])->count(),
             'critical_count' => $active->where('severity', 'critical')->count(),
             'high_count' => $active->where('severity', 'high')->count(),
@@ -416,5 +447,14 @@ class AnomalyDetectionController extends Controller
             'top_stores' => $topStores,
             'last_scan' => $lastScan,
         ];
+    }
+
+    private function issueGroupKey(AnomalySignal $row): string
+    {
+        if ($row->source_channel === 'spatial_cluster') {
+            return (string) $row->dedup_key;
+        }
+
+        return ($row->store_id ?? 0).'|'.($row->commodity_key ?: $row->dedup_key);
     }
 }

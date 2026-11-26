@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Activity, AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight,
-  Clock, Eye, MapPin, Radar, RefreshCw, Scale, Search, ShieldAlert, TrendingUp,
-  UserCheck, X, XCircle,
+  Activity, AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
+  Clock, Eye, MapPin, Radar, RefreshCw, Scale, Search, ShieldAlert, SlidersHorizontal,
+  TrendingUp, UserCheck, X, XCircle,
 } from 'lucide-react'
 import {
   Chart as ChartJS,
@@ -26,7 +26,9 @@ import type { NavigateTo } from './AdminShell'
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend)
 
 type TriageFilter = 'active' | 'all' | AnomalyTriageStatus
+type SeverityFilter = 'all' | 'priority' | AnomalySeverity
 type PeriodFilter = 'all' | '7d' | '30d' | '90d'
+type DeduplicateFilter = 'none' | 'latest_item'
 
 const SIGNAL_LABELS: Record<string, string> = {
   EMERGENCY_CEILING_BREACH: 'Price Freeze Ceiling Breach',
@@ -86,10 +88,12 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
   const [error, setError] = useState('')
 
   const [triageFilter, setTriageFilter] = useState<TriageFilter>('active')
-  const [severityFilter, setSeverityFilter] = useState<'all' | AnomalySeverity>('all')
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('priority')
   const [channelFilter, setChannelFilter] = useState<'all' | AnomalySourceChannel>('all')
   const [detectorFilter, setDetectorFilter] = useState('all')
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>('all')
+  const [deduplicateMode, setDeduplicateMode] = useState<DeduplicateFilter>('latest_item')
+  const [showMoreFilters, setShowMoreFilters] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -130,6 +134,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
         source_channel: channelFilter,
         signal_type: detectorFilter === 'all' ? undefined : detectorFilter,
         period: periodFilter,
+        deduplicate: deduplicateMode,
         search: debouncedSearch || undefined,
         page,
         per_page: 10,
@@ -150,7 +155,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
     } finally {
       if (reqId === listReqRef.current) setLoading(false)
     }
-  }, [triageFilter, severityFilter, channelFilter, detectorFilter, periodFilter, debouncedSearch, page])
+  }, [triageFilter, severityFilter, channelFilter, detectorFilter, periodFilter, deduplicateMode, debouncedSearch, page])
 
   useEffect(() => {
     void loadQueue()
@@ -567,7 +572,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                 {dismissOpen && (
                   <form className="anomaly-triage-form" onSubmit={handleDismiss}>
                     <label>
-                      Feedback Category (ISO 25010 Accuracy Log)
+                      Feedback Category
                       <select
                         aria-label="Feedback Category"
                         value={dismissOutcome}
@@ -604,6 +609,27 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
 
   const precisionPct = summary?.precision_metrics.actionable_precision_percent
   const topStore = summary?.top_stores?.[0]
+  const priorityCount = summary ? (summary.priority_count ?? (summary.critical_count + summary.high_count)) : null
+  const advancedFilterCount = Number(deduplicateMode !== 'latest_item')
+    + Number(detectorFilter !== 'all')
+    + Number(channelFilter !== 'all')
+    + Number(periodFilter !== 'all')
+  const isCustomFilter = triageFilter !== 'active'
+    || severityFilter !== 'priority'
+    || advancedFilterCount > 0
+    || Boolean(debouncedSearch)
+
+  const handleResetFilters = () => {
+    setTriageFilter('active')
+    setSeverityFilter('priority')
+    setDeduplicateMode('latest_item')
+    setDetectorFilter('all')
+    setChannelFilter('all')
+    setPeriodFilter('all')
+    setSearchTerm('')
+    setDebouncedSearch('')
+    setPage(1)
+  }
 
   return (
     <div className="admin-panel-container anomaly-workspace">
@@ -611,13 +637,13 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
       <div className="field-monitor-sync-strip">
         <div className="sync-strip-indicator">
           <span className="sync-live-dot" aria-hidden="true" />
-          <span className="sync-strip-title">Centralized Statistical &amp; Spatial Anomaly Engine</span>
+          <span className="sync-strip-title">Market Anomaly Screening</span>
         </div>
         <div className="anomaly-scan-controls">
-          <span className="sync-strip-timestamp">
+          <span className="sync-strip-timestamp" title={summary?.last_scan ? `Completed in ${summary.last_scan.duration_ms} ms` : undefined}>
             <Clock size={14} aria-hidden="true" />
             {summary?.last_scan
-              ? <>Last scan: <strong>{formatDateTime(summary.last_scan.created_at)}</strong> ({summary.last_scan.duration_ms} ms)</>
+              ? <>Last checked: <strong>{formatDateTime(summary.last_scan.created_at)}</strong></>
               : 'No scan recorded yet'}
           </span>
           <button
@@ -636,18 +662,18 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
       <section className="field-monitor-bento-grid" aria-label="Anomaly intelligence summary">
         <article className="bento-card bento-amber">
           <div className="bento-card-header">
-            <span className="kpi-card-title">ACTIVE ANOMALY SIGNALS</span>
+            <span className="kpi-card-title">PRIORITY ALERTS</span>
             <AlertTriangle size={18} color="#d97706" aria-hidden="true" />
           </div>
-          <strong className="kpi-card-val">{summary ? summary.active_count : '—'}</strong>
+          <strong className="kpi-card-val">{priorityCount ?? '—'}</strong>
           <span className="kpi-card-sub">
-            {summary ? `${summary.critical_count} critical · ${summary.high_count} high priority` : 'Loading signals...'}
+            {summary ? `${summary.critical_count} critical · ${summary.high_count} high (${summary.active_count} total active)` : 'Loading alerts...'}
           </span>
         </article>
 
         <article className="bento-card bento-blue">
           <div className="bento-card-header">
-            <span className="kpi-card-title">CROSS-SOURCE &amp; CLUSTERS</span>
+            <span className="kpi-card-title">MULTI-SOURCE &amp; CLUSTERS</span>
             <TrendingUp size={18} color="#2563eb" aria-hidden="true" />
           </div>
           <strong className="kpi-card-val">{summary ? summary.corroborated_count + summary.cluster_count : '—'}</strong>
@@ -658,20 +684,20 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
 
         <article className="bento-card bento-emerald">
           <div className="bento-card-header">
-            <span className="kpi-card-title">EVALUATOR PRECISION (ISO 25010)</span>
+            <span className="kpi-card-title">REVIEW PROGRESS</span>
             <CheckCircle2 size={18} color="#059669" aria-hidden="true" />
           </div>
           <strong className="kpi-card-val">{precisionPct != null ? `${precisionPct.toFixed(1)}%` : '—'}</strong>
           <span className="kpi-card-sub">
             {summary
-              ? `${summary.precision_metrics.confirmed_or_actioned} actioned / ${summary.precision_metrics.total_triaged} triaged${summary.precision_metrics.avg_triage_hours != null ? ` · ${summary.precision_metrics.avg_triage_hours}h avg` : ''}`
-              : 'No triaged cases yet'}
+              ? `${summary.precision_metrics.confirmed_or_actioned} actioned / ${summary.precision_metrics.total_triaged} reviewed${summary.precision_metrics.avg_triage_hours != null ? ` · ${summary.precision_metrics.avg_triage_hours}h avg` : ''}`
+              : 'No reviewed cases yet'}
           </span>
         </article>
 
         <article className="bento-card bento-violet">
           <div className="bento-card-header">
-            <span className="kpi-card-title">HIGHEST RISK ESTABLISHMENT</span>
+            <span className="kpi-card-title">HIGHEST RISK STORE</span>
             <Activity size={18} color="#7c3aed" aria-hidden="true" />
           </div>
           <strong className="kpi-card-val anomaly-top-store-val">{topStore ? `Score ${topStore.max_risk_score}` : 'Clear'}</strong>
@@ -683,36 +709,15 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
 
       {error && <div className="admin-feedback error" role="alert">{error}</div>}
 
-      {/* Triage Tabs + Multi-Filter Controls */}
-      <section className="field-monitor-controls-container field-monitor-controls-modern" aria-label="Anomaly filters">
-        <div className="anomaly-triage-tabs" role="tablist" aria-label="Triage queue tabs">
-          {[
-            { id: 'active' as TriageFilter, label: 'Needs Review' },
-            { id: 'verification_dispatched' as TriageFilter, label: 'In Verification' },
-            { id: 'escalated_legal' as TriageFilter, label: 'Escalated' },
-            { id: 'dismissed' as TriageFilter, label: 'Dismissed' },
-            { id: 'all' as TriageFilter, label: 'All Signals' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={triageFilter === tab.id}
-              className={`anomaly-tab-btn ${triageFilter === tab.id ? 'active' : ''}`}
-              onClick={() => { setTriageFilter(tab.id); setPage(1) }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="anomaly-filter-bar">
-          <div className="admin-search-field-modern">
+      {/* Clean Dropdown-First Filter Toolbar */}
+      <section className="anomaly-controls-card" aria-label="Anomaly filters">
+        <div className="anomaly-filter-primary">
+          <div className="admin-search-field-modern anomaly-search-box">
             <Search size={16} aria-hidden="true" />
             <input
               type="search"
               aria-label="Search anomaly signals"
-              placeholder="Search store, commodity, or rule..."
+              placeholder="Search store or commodity..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -723,36 +728,145 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
             )}
           </div>
 
-          <select aria-label="Filter by severity" value={severityFilter} onChange={(e) => { setSeverityFilter(e.target.value as 'all' | AnomalySeverity); setPage(1) }}>
-            <option value="all">All Severities</option>
-            <option value="critical">Critical (75–100)</option>
-            <option value="high">High (55–74)</option>
-            <option value="medium">Medium (30–54)</option>
-            <option value="low">Low (&lt;30)</option>
-          </select>
+          <div className="anomaly-select-wrap">
+            <select
+              aria-label="Filter by triage status"
+              value={triageFilter}
+              onChange={(e) => { setTriageFilter(e.target.value as TriageFilter); setPage(1) }}
+            >
+              <option value="active">Status: Needs Review</option>
+              <option value="verification_dispatched">Status: In Verification</option>
+              <option value="escalated_legal">Status: Escalated to Legal</option>
+              <option value="dismissed">Status: Dismissed</option>
+              <option value="all">Status: All Signals</option>
+            </select>
+          </div>
 
-          <select aria-label="Filter by detector rule" value={detectorFilter} onChange={(e) => { setDetectorFilter(e.target.value); setPage(1) }}>
-            <option value="all">All Detection Engines</option>
-            {Object.entries(SIGNAL_LABELS).map(([code, label]) => (
-              <option key={code} value={code}>{label}</option>
-            ))}
-          </select>
+          <div className="anomaly-select-wrap">
+            <select
+              aria-label="Filter by severity"
+              value={severityFilter}
+              onChange={(e) => { setSeverityFilter(e.target.value as SeverityFilter); setPage(1) }}
+            >
+              <option value="priority">Priority: Critical &amp; High</option>
+              <option value="all">Severity: All Levels</option>
+              <option value="critical">Critical (75–100)</option>
+              <option value="high">High (55–74)</option>
+              <option value="medium">Medium (30–54)</option>
+              <option value="low">Low Watch (&lt;30)</option>
+            </select>
+          </div>
 
-          <select aria-label="Filter by source channel" value={channelFilter} onChange={(e) => { setChannelFilter(e.target.value as 'all' | AnomalySourceChannel); setPage(1) }}>
-            <option value="all">All Channels</option>
-            {Object.entries(CHANNEL_LABELS).map(([key, label]) => (
-              <option key={key} value={key}>{label}</option>
-            ))}
-          </select>
+          <button
+            type="button"
+            className="anomaly-more-filters-btn"
+            aria-expanded={showMoreFilters}
+            onClick={() => setShowMoreFilters((v) => !v)}
+          >
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            <span>More Filters</span>
+            {advancedFilterCount > 0 && <span className="anomaly-filter-badge">{advancedFilterCount}</span>}
+            <ChevronDown size={14} aria-hidden="true" style={{ transform: showMoreFilters ? 'rotate(180deg)' : undefined, transition: 'transform 140ms ease' }} />
+          </button>
 
-          <select aria-label="Filter by time period" value={periodFilter} onChange={(e) => { setPeriodFilter(e.target.value as PeriodFilter); setPage(1) }}>
-            <option value="all">All Time</option>
-            <option value="7d">Last 7 Days</option>
-            <option value="30d">Last 30 Days</option>
-            <option value="90d">Last 90 Days</option>
-          </select>
+          {isCustomFilter && (
+            <button type="button" className="anomaly-reset-btn" onClick={handleResetFilters}>
+              Reset
+            </button>
+          )}
         </div>
+
+        {showMoreFilters && (
+          <div className="anomaly-filter-secondary">
+            <label className="anomaly-filter-field">
+              <span>Queue Grouping</span>
+              <select
+                aria-label="Filter by queue grouping"
+                value={deduplicateMode}
+                onChange={(e) => { setDeduplicateMode(e.target.value as DeduplicateFilter); setPage(1) }}
+              >
+                <option value="latest_item">Latest per Store &amp; Product</option>
+                <option value="none">All Historical Occurrences</option>
+              </select>
+            </label>
+
+            <label className="anomaly-filter-field">
+              <span>Detection Rule</span>
+              <select
+                aria-label="Filter by detector rule"
+                value={detectorFilter}
+                onChange={(e) => { setDetectorFilter(e.target.value); setPage(1) }}
+              >
+                <option value="all">All Detection Rules</option>
+                {Object.entries(SIGNAL_LABELS).map(([code, label]) => (
+                  <option key={code} value={code}>{label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="anomaly-filter-field">
+              <span>Source Channel</span>
+              <select
+                aria-label="Filter by source channel"
+                value={channelFilter}
+                onChange={(e) => { setChannelFilter(e.target.value as 'all' | AnomalySourceChannel); setPage(1) }}
+              >
+                <option value="all">All Channels</option>
+                {Object.entries(CHANNEL_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="anomaly-filter-field">
+              <span>Time Period</span>
+              <select
+                aria-label="Filter by time period"
+                value={periodFilter}
+                onChange={(e) => { setPeriodFilter(e.target.value as PeriodFilter); setPage(1) }}
+              >
+                <option value="all">All Time</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="90d">Last 90 Days</option>
+              </select>
+            </label>
+          </div>
+        )}
       </section>
+
+      <div className="anomaly-queue-header">
+        <span>
+          Showing <strong>{pageMeta.total}</strong> {deduplicateMode === 'latest_item' ? 'distinct store issue' : 'signal'}{pageMeta.total === 1 ? '' : 's'}
+          {severityFilter === 'priority' ? ' (Critical & High)' : ''}
+        </span>
+        {summary && summary.active_count > pageMeta.total && (
+          <button
+            type="button"
+            className="anomaly-queue-link"
+            onClick={() => {
+              setSeverityFilter('all')
+              setDeduplicateMode('none')
+              setPage(1)
+            }}
+          >
+            Show all {summary.active_count} active signals
+          </button>
+        )}
+        {(severityFilter === 'all' && deduplicateMode === 'none') && (
+          <button
+            type="button"
+            className="anomaly-queue-link"
+            onClick={() => {
+              setSeverityFilter('priority')
+              setDeduplicateMode('latest_item')
+              setPage(1)
+            }}
+          >
+            Focus on latest priority issues
+          </button>
+        )}
+      </div>
 
       {/* Ranked Anomalies Table */}
       <section className="admin-table-card">
@@ -763,9 +877,9 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
               <tr>
                 <th>Risk Score</th>
                 <th>Establishment &amp; Commodity</th>
-                <th>Observed vs. Baselines</th>
-                <th>Triggered Detectors</th>
-                <th>Triage Status</th>
+                <th>Price Check</th>
+                <th>Key Signals</th>
+                <th>Status</th>
                 <th><span className="sr-only">Inspect</span></th>
               </tr>
             </thead>
@@ -780,65 +894,79 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                     <div className="admin-empty-state">
                       <CheckCircle2 size={28} aria-hidden="true" />
                       <strong>No anomaly signals match the selected filters.</strong>
-                    </div>
-                  </td>
-                </tr>
-              ) : signals.map((sig) => (
-                <tr key={sig.id}>
-                  <td data-label="Risk Score">
-                    <div className={`anomaly-score-badge severity-${sig.severity}`}>
-                      <strong>{sig.risk_score}</strong>
-                      <span>{sig.severity.toUpperCase()}</span>
-                    </div>
-                  </td>
-                  <td data-label="Establishment & Commodity">
-                    <strong>{sig.store?.store_name || 'Municipal Cluster'}</strong>
-                    <div className="anomaly-commodity-line">
-                      <span>{sig.commodity_name || 'System Telemetry'}{sig.unit ? ` · ${sig.unit}` : ''}</span>
-                      <small>{formatShortDate(sig.observed_at)} · {CHANNEL_LABELS[sig.source_channel]}</small>
-                    </div>
-                  </td>
-                  <td data-label="Observed vs. Baselines">
-                    <div className="anomaly-price-context">
-                      <strong>{money(sig.observed_price)}</strong>
-                      {sig.reference_price != null && <small>Ref: {money(sig.reference_price)}</small>}
-                      {sig.peer_median_price != null && (
-                        <small>
-                          Peer Med: {money(sig.peer_median_price)}
-                          {sig.modified_z_score != null ? ` (Z=${sig.modified_z_score.toFixed(1)})` : ''}
-                        </small>
-                      )}
-                      {sig.cumulative_30d_change_percent != null && (
-                        <small>30d Δ: +{sig.cumulative_30d_change_percent.toFixed(1)}%</small>
+                      {severityFilter === 'priority' && (
+                        <button
+                          type="button"
+                          className="admin-button secondary"
+                          onClick={() => { setSeverityFilter('all'); setDeduplicateMode('none'); setPage(1) }}
+                        >
+                          View All Severities
+                        </button>
                       )}
                     </div>
                   </td>
-                  <td data-label="Triggered Detectors">
-                    <div className="anomaly-detector-chips">
-                      {sig.signal_types_json.map((code) => (
-                        <span key={code} className="anomaly-detector-chip">
-                          {SIGNAL_LABELS[code] || code}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td data-label="Triage Status">
-                    <span className={`anomaly-triage-pill status-${sig.triage_status}`}>
-                      {TRIAGE_LABELS[sig.triage_status]}
-                    </span>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="admin-button secondary"
-                      onClick={() => void openDetail(sig.id)}
-                    >
-                      <Eye size={15} aria-hidden="true" />
-                      <span>Inspect</span>
-                    </button>
-                  </td>
                 </tr>
-              ))}
+              ) : signals.map((sig) => {
+                const visibleCodes = sig.signal_types_json.slice(0, 2)
+                const extraCount = Math.max(0, sig.signal_types_json.length - visibleCodes.length)
+                const allLabels = sig.signal_types_json.map((code) => SIGNAL_LABELS[code] || code).join(', ')
+
+                return (
+                  <tr key={sig.id}>
+                    <td data-label="Risk Score">
+                      <div className={`anomaly-score-badge severity-${sig.severity}`}>
+                        <strong>{sig.risk_score}</strong>
+                        <span>{sig.severity.toUpperCase()}</span>
+                      </div>
+                    </td>
+                    <td data-label="Establishment & Commodity">
+                      <strong>{sig.store?.store_name || 'Municipal Cluster'}</strong>
+                      <div className="anomaly-commodity-line">
+                        <span>{sig.commodity_name || 'System Telemetry'}{sig.unit ? ` · ${sig.unit}` : ''}</span>
+                        <small>{formatShortDate(sig.observed_at)} · {CHANNEL_LABELS[sig.source_channel]}</small>
+                      </div>
+                    </td>
+                    <td data-label="Price Check">
+                      <div className="anomaly-price-context">
+                        <strong>{money(sig.observed_price)}</strong>
+                        {sig.reference_price != null && <small>Ref: {money(sig.reference_price)}</small>}
+                        {sig.peer_median_price != null ? (
+                          <small>Peer Med: {money(sig.peer_median_price)}</small>
+                        ) : sig.cumulative_30d_change_percent != null ? (
+                          <small>30d Δ: +{sig.cumulative_30d_change_percent.toFixed(1)}%</small>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td data-label="Key Signals">
+                      <div className="anomaly-detector-chips" title={allLabels}>
+                        {visibleCodes.map((code) => (
+                          <span key={code} className="anomaly-detector-chip">
+                            {SIGNAL_LABELS[code] || code}
+                          </span>
+                        ))}
+                        {extraCount > 0 && (
+                          <span className="anomaly-detector-more">+{extraCount} more</span>
+                        )}
+                      </div>
+                    </td>
+                    <td data-label="Status">
+                      <span className={`anomaly-triage-pill status-${sig.triage_status}`}>
+                        {TRIAGE_LABELS[sig.triage_status]}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="admin-button secondary"
+                        onClick={() => void openDetail(sig.id)}
+                      >
+                        <Eye size={15} aria-hidden="true" />
+                        <span>Inspect</span>
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

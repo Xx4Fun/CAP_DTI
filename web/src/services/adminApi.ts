@@ -345,12 +345,13 @@ export const adminApi = {
   },
   async getAnomalies(filters: {
     triage_status?: 'all' | 'active' | AnomalyTriageStatus
-    severity?: 'all' | AnomalySeverity
+    severity?: 'all' | 'priority' | AnomalySeverity
     source_channel?: 'all' | AnomalySourceChannel
     signal_type?: string
     store_id?: number
     search?: string
     period?: '7d' | '30d' | '90d' | 'all'
+    deduplicate?: 'none' | 'latest_item'
     page?: number
     per_page?: 10 | 25 | 50
   } = {}): Promise<AnomalyPage> {

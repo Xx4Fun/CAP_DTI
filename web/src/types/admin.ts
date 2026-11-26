@@ -979,6 +979,7 @@ export type AnomalySeverity = 'critical' | 'high' | 'medium' | 'low'
 export type AnomalyTriageStatus = 'open' | 'under_review' | 'verification_dispatched' | 'escalated_legal' | 'dismissed'
 export type AnomalySourceChannel = 'field_monitoring' | 'consumer_receipt' | 'cross_source' | 'spatial_cluster' | 'telemetry'
 export type AnomalyDismissOutcome = 'false_positive_ocr' | 'legitimate_market_adjustment' | 'packaging_unit_mismatch' | 'resolved_superseded' | 'other'
+export type AnomalyDeduplicateMode = 'none' | 'latest_item'
 
 export interface AnomalyScoreComponent {
   code: string
@@ -1043,6 +1044,8 @@ export interface AnomalyScanRunRecord {
 
 export interface AnomalySummaryMetrics {
   active_count: number
+  priority_count?: number
+  unique_issue_count?: number
   open_count: number
   critical_count: number
   high_count: number

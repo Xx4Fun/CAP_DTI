@@ -10407,46 +10407,167 @@ button.regulatory-chip { cursor: pointer; }
   font-size: 1.45rem;
 }
 
-.anomaly-triage-tabs {
+.anomaly-controls-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  margin-bottom: 0.75rem;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 0.85rem 1.1rem;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+  box-sizing: border-box;
 }
 
-.anomaly-tab-btn {
-  padding: 0.48rem 0.95rem;
-  border-radius: 999px;
-  border: 1px solid #cbd5e1;
+.anomaly-filter-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+}
+
+.anomaly-search-box {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+
+.anomaly-select-wrap {
+  flex: 0 1 215px;
+  min-width: 185px;
+}
+
+.anomaly-controls-card select {
+  width: 100%;
+  height: 42px;
+  padding: 0.45rem 0.75rem;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.anomaly-controls-card select:hover,
+.anomaly-controls-card select:focus {
+  border-color: #2563eb;
   background: #ffffff;
-  color: #475569;
-  font-size: 0.8rem;
+  outline: none;
+}
+
+.anomaly-more-filters-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 42px;
+  padding: 0 0.9rem;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.83rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 140ms ease;
 }
 
-.anomaly-tab-btn.active {
-  background: #1e3a8a;
+.anomaly-more-filters-btn:hover,
+.anomaly-more-filters-btn[aria-expanded='true'] {
   border-color: #1e3a8a;
+  color: #1e3a8a;
+  background: #eff6ff;
+}
+
+.anomaly-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #1e3a8a;
   color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
 }
 
-.anomaly-filter-bar {
-  display: grid;
-  grid-template-columns: minmax(200px, 1.5fr) repeat(4, minmax(140px, 1fr));
-  gap: 0.6rem;
-}
-
-.anomaly-filter-bar select {
-  min-height: 40px;
-  padding: 0.4rem 0.65rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  background: #ffffff;
-  color: #0f172a;
+.anomaly-reset-btn {
+  height: 42px;
+  padding: 0 0.75rem;
+  border: none;
+  background: transparent;
+  color: #2563eb;
   font-size: 0.82rem;
-  font-weight: 600;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.anomaly-reset-btn:hover {
+  text-decoration: underline;
+}
+
+.anomaly-filter-secondary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(160px, 1fr));
+  gap: 0.65rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #f1f5f9;
+}
+
+.anomaly-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.anomaly-filter-field span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #64748b;
+}
+
+.anomaly-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0 0.2rem;
+  font-size: 0.84rem;
+  color: #475569;
+}
+
+.anomaly-queue-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: #1d4ed8;
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.anomaly-queue-link:hover {
+  text-decoration: underline;
+}
+
+.anomaly-detector-more {
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.71rem;
+  font-weight: 700;
 }
 
 .anomaly-score-badge {
@@ -10757,6 +10878,7 @@ button.regulatory-chip { cursor: pointer; }
 @media (max-width: 1120px) {
   .anomaly-detail-grid { grid-template-columns: 1fr; }
   .anomaly-charts-row { grid-template-columns: 1fr; }
-  .anomaly-filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .anomaly-filter-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .anomaly-select-wrap { flex: 1 1 180px; }
   .anomaly-metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
