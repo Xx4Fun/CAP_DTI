@@ -277,6 +277,96 @@ class CapstoneTwoMonthMonitoringSeederTest extends TestCase
         $this->assertCount(8, collect($trendsResponse->json('data.table_rows'))->pluck('date')->unique());
     }
 
+    public function test_it_ignores_newly_approved_stores_and_real_records_when_already_seeded(): void
+    {
+        $this->prepareCatalog(123, 36);
+        $this->seed(CapstoneTwoMonthMonitoringSeeder::class);
+
+        $officer = User::where('role', 'field_officer')->firstOrFail();
+        $bulletin = SrpBulletin::firstOrFail();
+
+        $likodBalay = Store::create([
+            'store_name' => 'Likod Balay',
+            'owner_name' => 'Likod Owner',
+            'address' => 'San Jose de Buenavista',
+            'latitude' => 10.7451,
+            'longitude' => 121.9442,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_public' => true,
+        ]);
+
+        $realRecord = MonitoringRecord::create([
+            'client_uuid' => 'real-likod-balay-001',
+            'officer_user_id' => $officer->id,
+            'store_id' => $likodBalay->id,
+            'status' => 'accepted',
+            'started_at' => now()->subMinutes(20),
+            'finalized_at' => now()->subMinutes(5),
+            'received_at' => now(),
+            'latitude' => 10.7451,
+            'longitude' => 121.9442,
+            'location_accuracy_meters' => 5.0,
+            'location_captured_at' => now()->subMinutes(5),
+            'protocol_mode' => 'routine',
+            'representative_name' => 'Likod Rep',
+            'representative_title' => 'Owner',
+            'officer_signature_disk' => 'local',
+            'officer_signature_path' => 'officer.sig',
+            'officer_signature_sha256' => str_repeat('a', 64),
+            'representative_signature_disk' => 'local',
+            'representative_signature_path' => 'rep.sig',
+            'representative_signature_sha256' => str_repeat('b', 64),
+            'sync_source' => 'online',
+            'client_version' => 'pwa-1.0',
+        ]);
+
+        MonitoringRecordItem::create([
+            'monitoring_record_id' => $realRecord->id,
+            'srp_id' => $bulletin->id,
+            'recorded_price' => (float) $bulletin->baseline_price,
+            'baseline_price' => (float) $bulletin->baseline_price,
+            'reference_status' => 'available',
+            'reference_type' => 'standard_srp',
+            'reference_value' => (float) $bulletin->baseline_price,
+            'variance_percent' => 0.0,
+            'is_anomaly' => false,
+        ]);
+
+        // Re-running the seeder after store #11 was approved must not fail or touch Likod Balay
+        $this->seed(CapstoneTwoMonthMonitoringSeeder::class);
+
+        $this->assertSame(
+            80,
+            MonitoringRecord::query()->where('client_version', CapstoneTwoMonthMonitoringSeeder::CLIENT_VERSION)->where('status', 'accepted')->count()
+        );
+        $this->assertSame(0, MonitoringRecord::query()->where('store_id', $likodBalay->id)->where('client_version', CapstoneTwoMonthMonitoringSeeder::CLIENT_VERSION)->count());
+        $this->assertSame('accepted', $realRecord->fresh()->status);
+    }
+
+    public function test_it_scopes_fresh_seed_to_canonical_ten_stores_when_extra_stores_exist_before_seeding(): void
+    {
+        $this->prepareCatalog(123, 36);
+        $likodBalay = Store::create([
+            'store_name' => 'Likod Balay',
+            'owner_name' => 'Likod Owner',
+            'address' => 'San Jose de Buenavista',
+            'latitude' => 10.7451,
+            'longitude' => 121.9442,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_public' => true,
+        ]);
+
+        $this->seed(CapstoneTwoMonthMonitoringSeeder::class);
+
+        $this->assertSame(
+            80,
+            MonitoringRecord::query()->where('client_version', CapstoneTwoMonthMonitoringSeeder::CLIENT_VERSION)->where('status', 'accepted')->count()
+        );
+        $this->assertSame(0, MonitoringRecord::query()->where('store_id', $likodBalay->id)->count());
+    }
+
     private function prepareCatalog(int $covered = 123, int $other = 36): void
     {
         Storage::fake('receipt_evidence');

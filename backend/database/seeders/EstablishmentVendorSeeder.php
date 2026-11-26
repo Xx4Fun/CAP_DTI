@@ -37,16 +37,19 @@ class EstablishmentVendorSeeder extends Seeder
                 continue;
             }
 
-            // 1. Create or update the standardized vendor user
-            $user = User::updateOrCreate(
-                ['email' => $item['vendor_email']],
-                [
+            // 1. Reuse existing vendor account without resetting passwords or active status; create only if missing.
+            $user = User::query()->where('email', $item['vendor_email'])->first();
+            $changed = false;
+            if (! $user) {
+                $user = User::create([
                     'name' => $item['vendor_name'],
+                    'email' => $item['vendor_email'],
                     'password' => Hash::make($demoPassword),
                     'role' => 'vendor',
                     'is_active' => true,
-                ]
-            );
+                ]);
+                $changed = true;
+            }
 
             // 2. Link store to vendor and ensure owner / representative names are populated
             $store->vendor_user_id = $user->id;
@@ -58,10 +61,13 @@ class EstablishmentVendorSeeder extends Seeder
                 $store->current_representative_title = $item['rep_title'];
                 $store->current_representative_updated_at = now();
             }
-            $store->save();
+            if ($store->isDirty()) {
+                $store->save();
+                $changed = true;
+            }
 
             // 3. Ensure an accepted VendorInvitation record exists for audit consistency
-            VendorInvitation::firstOrCreate(
+            $invitation = VendorInvitation::firstOrCreate(
                 ['store_id' => $store->id, 'email' => $user->email],
                 [
                     'token_hash' => hash('sha256', "seeded-invitation-{$store->id}-{$user->id}"),
@@ -72,16 +78,24 @@ class EstablishmentVendorSeeder extends Seeder
                     'invited_by' => $evaluatorId,
                 ]
             );
+            if ($invitation->wasRecentlyCreated) {
+                $changed = true;
+            }
 
             // 4. Synchronize all notices (both issued and drafts) to the active vendor user ID
-            LegalNotice::query()
+            $migratedNotices = LegalNotice::query()
                 ->where('store_id', $store->id)
                 ->whereIn('status', ['issued', 'response_received', 'closed', 'cancelled'])
+                ->where(fn ($q) => $q->whereNull('vendor_user_id')->orWhere('vendor_user_id', '!=', $user->id))
                 ->update(['vendor_user_id' => $user->id]);
+            if ($migratedNotices > 0) {
+                $changed = true;
+            }
 
             $existingDrafts = LegalNotice::query()->where('status', 'draft')->where('store_id', $store->id)->get();
             foreach ($existingDrafts as $draft) {
                 $payload = $draft->draft_payload ?? [];
+                $originalPayload = $payload;
                 $payload['linked_vendor_user_id'] = $user->id;
                 $payload['registered_owner_name'] = $store->owner_name;
                 if (empty($payload['recipient_name'])) {
@@ -90,28 +104,36 @@ class EstablishmentVendorSeeder extends Seeder
                 if (empty($payload['recipient_email'])) {
                     $payload['recipient_email'] = $user->email;
                 }
-                $draft->draft_payload = $payload;
-                $draft->vendor_user_id = $user->id;
-                $draft->save();
+                if ($payload !== $originalPayload || (int) $draft->vendor_user_id !== (int) $user->id) {
+                    $draft->draft_payload = $payload;
+                    $draft->vendor_user_id = $user->id;
+                    $draft->save();
+                    $changed = true;
+                }
             }
 
             // 5. Reconcile store messages so the active vendor can access communication history
-            StoreMessage::query()
+            $migratedMessages = StoreMessage::query()
                 ->where('store_id', $store->id)
-                ->where('vendor_user_id', '!=', $user->id)
+                ->where(fn ($q) => $q->whereNull('vendor_user_id')->orWhere('vendor_user_id', '!=', $user->id))
                 ->update(['vendor_user_id' => $user->id]);
+            if ($migratedMessages > 0) {
+                $changed = true;
+            }
 
-            // 6. Audit event
-            AuditEvent::create([
-                'action' => 'store.vendor_seeded',
-                'subject_type' => Store::class,
-                'subject_id' => $store->id,
-                'metadata' => [
-                    'vendor_user_id' => $user->id,
-                    'email' => $user->email,
-                    'owner_name' => $store->owner_name,
-                ],
-            ]);
+            // 6. Audit event only when a user, link, invitation, notice, or message was modified
+            if ($changed) {
+                AuditEvent::create([
+                    'action' => 'store.vendor_seeded',
+                    'subject_type' => Store::class,
+                    'subject_id' => $store->id,
+                    'metadata' => [
+                        'vendor_user_id' => $user->id,
+                        'email' => $user->email,
+                        'owner_name' => $store->owner_name,
+                    ],
+                ]);
+            }
         }
 
         // 7. Seed official DTI signatories in system_settings if not already configured

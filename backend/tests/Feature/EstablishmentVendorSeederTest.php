@@ -326,4 +326,50 @@ class EstablishmentVendorSeederTest extends TestCase
         $this->assertCount(1, $notices);
         $this->assertSame('LOI-GAISANO-001', $notices[0]['control_number']);
     }
+
+    public function test_rerun_preserves_updated_passwords_inactive_status_extra_stores_and_avoids_duplicate_audits(): void
+    {
+        $this->seed(OfficialEstablishmentSeeder::class);
+        $this->seed(EstablishmentVendorSeeder::class);
+
+        $haroVendor = User::where('email', 'vendor@grocery.com')->firstOrFail();
+        $haroVendor->update([
+            'name' => 'Maria Custom Name',
+            'password' => Hash::make('custom-secret-999'),
+        ]);
+
+        $puregoldVendor = User::where('email', 'vendor.puregold@price-watch.ph')->firstOrFail();
+        $puregoldVendor->update(['is_active' => false]);
+
+        $customVendor = User::create([
+            'name' => 'Likod Owner',
+            'email' => 'vendor.likod@price-watch.ph',
+            'password' => Hash::make('likod-pass-123'),
+            'role' => 'vendor',
+            'is_active' => true,
+        ]);
+        $likodBalay = Store::create([
+            'store_name' => 'Likod Balay',
+            'owner_name' => 'Likod Owner',
+            'address' => 'San Jose de Buenavista',
+            'latitude' => 10.7451,
+            'longitude' => 121.9442,
+            'vendor_user_id' => $customVendor->id,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_public' => true,
+        ]);
+
+        $auditCountBefore = AuditEvent::where('action', 'store.vendor_seeded')->count();
+        $this->assertSame(10, $auditCountBefore);
+
+        $this->seed(EstablishmentVendorSeeder::class);
+
+        $haroVendor->refresh();
+        $this->assertSame('Maria Custom Name', $haroVendor->name);
+        $this->assertTrue(Hash::check('custom-secret-999', $haroVendor->password));
+        $this->assertFalse($puregoldVendor->fresh()->is_active);
+        $this->assertSame($customVendor->id, $likodBalay->fresh()->vendor_user_id);
+        $this->assertSame($auditCountBefore, AuditEvent::where('action', 'store.vendor_seeded')->count());
+    }
 }

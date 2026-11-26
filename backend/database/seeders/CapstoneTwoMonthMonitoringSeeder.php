@@ -54,16 +54,46 @@ class CapstoneTwoMonthMonitoringSeeder extends Seeder
         'Antique City Square',
     ];
 
+    private const CANONICAL_ESTABLISHMENT_NAMES = [
+        'Robinsons Supermarket Corp.',
+        'Gaisano Grand Mall',
+        'Puregold Price Club Incorporated',
+        "Licanda's Retail Chain Branch 2 (Licandas OPC 1)",
+        'Merrymart Consumer Corp.',
+        'Antique City Square',
+        'Unitop General Merchandise',
+        'HARO MART',
+        'CPT Mart- Antique Branch',
+        "Licanda's Retail Chain Branch 1",
+    ];
+
     public function run(): void
     {
         $references = app(FieldReferenceResolver::class);
-        $stores = Store::query()
+        $existingSeededStoreIds = MonitoringRecord::query()
+            ->where('client_version', self::CLIENT_VERSION)
+            ->where('status', 'accepted')
+            ->distinct()
+            ->pluck('store_id')
+            ->all();
+
+        $allEligibleStores = Store::query()
             ->where('is_active', true)
             ->where('is_verified', true)
             ->where('is_public', true)
             ->orderBy('store_name')
             ->orderBy('id')
             ->get();
+
+        // Scope validation and reconciliation strictly to the stores belonging to an existing dataset
+        // so approving new establishments (e.g. Store #12 Likod Balay) never breaks re-runs or mutates them.
+        $stores = $existingSeededStoreIds !== []
+            ? Store::query()
+                ->whereIn('id', $existingSeededStoreIds)
+                ->orderBy('store_name')
+                ->orderBy('id')
+                ->get()
+            : $this->selectEligibleSeedStores($allEligibleStores);
 
         $this->preflight($stores);
         $officers = $this->officers();
@@ -258,6 +288,29 @@ class CapstoneTwoMonthMonitoringSeeder extends Seeder
             }
             throw $exception;
         }
+    }
+
+    private function selectEligibleSeedStores(Collection $eligibleStores): Collection
+    {
+        $maxStores = count(self::VISIT_TIMES);
+        if ($eligibleStores->count() <= $maxStores) {
+            return $eligibleStores->values();
+        }
+
+        $requiredNames = array_flip(self::ANOMALY_STORES);
+        $canonicalNames = array_flip(self::CANONICAL_ESTABLISHMENT_NAMES);
+
+        return $eligibleStores
+            ->sortBy(function (Store $store) use ($requiredNames, $canonicalNames): string {
+                $tier = isset($requiredNames[$store->store_name])
+                    ? '0'
+                    : (isset($canonicalNames[$store->store_name]) ? '1' : '2');
+
+                return sprintf('%s|%s|%010d', $tier, $store->store_name, $store->id);
+            })
+            ->take($maxStores)
+            ->sortBy(fn (Store $store) => sprintf('%s|%010d', $store->store_name, $store->id))
+            ->values();
     }
 
     private function preflight(Collection $stores): void
