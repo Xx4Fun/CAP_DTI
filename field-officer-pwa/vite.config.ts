@@ -9,7 +9,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['icons/dti-favicon-48x48.png', 'icons/dti-apple-touch-icon.png'],
+      includeAssets: ['icons/dti-favicon-48x48.png', 'icons/dti-apple-touch-icon.png', 'branding/dti-logo.png'],
       manifest: {
         name: 'PRICE-Watch Field Monitoring',
         short_name: 'PW Field',

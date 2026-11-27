@@ -41,6 +41,7 @@ export function DtiMonitoringSheet({
   const referenceHeading = protocol?.mode === 'emergency' ? 'CEILING' : 'SRP'
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('ALL')
+  const [selectedClassification, setSelectedClassification] = useState<'ALL' | 'BASIC_NECESSITY' | 'PRIME_COMMODITY'>('ALL')
   const [filterMode, setFilterMode] = useState<'all' | 'encoded' | 'compliant' | 'anomalies'>('all')
 
   // Map of recorded prices for quick lookup
@@ -132,6 +133,21 @@ export function DtiMonitoringSheet({
     return Array.from(set).sort()
   }, [bulletins])
 
+  // Distinct counts by classification
+  const { basicCount, primeCount } = useMemo(() => {
+    let basic = 0
+    let prime = 0
+    bulletins.forEach((item) => {
+      const classification = item.regulatory_classification || 'BASIC_NECESSITY'
+      if (classification.toUpperCase().includes('PRIME')) {
+        prime++
+      } else {
+        basic++
+      }
+    })
+    return { basicCount: basic, primeCount: prime }
+  }, [bulletins])
+
   // Filtered bulletins
   const filteredBulletins = useMemo(() => {
     return bulletins.filter((item) => {
@@ -149,6 +165,14 @@ export function DtiMonitoringSheet({
         return false
       }
 
+      // 2b. Classification Filter (BASIC NECESSITIES vs PRIME COMMODITIES)
+      if (selectedClassification !== 'ALL') {
+        const classification = item.regulatory_classification || 'BASIC_NECESSITY'
+        const isPrime = classification.toUpperCase().includes('PRIME')
+        if (selectedClassification === 'PRIME_COMMODITY' && !isPrime) return false
+        if (selectedClassification === 'BASIC_NECESSITY' && isPrime) return false
+      }
+
       // 3. View Filter (All / Encoded / In Compliance / Flagged)
       const status = rowStatus(item)
 
@@ -164,7 +188,7 @@ export function DtiMonitoringSheet({
 
       return true
     })
-  }, [bulletins, searchQuery, selectedCategory, filterMode, recordedMap, draft.items, protocol?.mode, regulatoryPrices, monitoringReferences, previousPrices, capturedStatus])
+  }, [bulletins, searchQuery, selectedCategory, selectedClassification, filterMode, recordedMap, draft.items, protocol?.mode, regulatoryPrices, monitoringReferences, previousPrices, capturedStatus])
 
   // Group filtered bulletins by Major Classification -> Category
   const groupedSections = useMemo(() => {
@@ -281,6 +305,18 @@ export function DtiMonitoringSheet({
               ))}
             </select>
           </div>
+
+          <div className="dti-matrix-category-select dti-matrix-classification-select">
+            <select
+              value={selectedClassification}
+              onChange={(e) => setSelectedClassification(e.target.value as 'ALL' | 'BASIC_NECESSITY' | 'PRIME_COMMODITY')}
+              aria-label="Filter by commodity classification"
+            >
+              <option value="ALL">All Classifications ({bulletins.length})</option>
+              <option value="BASIC_NECESSITY">BASIC NECESSITIES ({basicCount})</option>
+              <option value="PRIME_COMMODITY">PRIME COMMODITIES ({primeCount})</option>
+            </select>
+          </div>
         </div>
 
         {/* Row 2: What each status means — DTI reviews a price on two bases */}
@@ -369,7 +405,7 @@ export function DtiMonitoringSheet({
             <tr>
               <th className="col-commodity">BASIC NECESSITIES AND PRIME COMMODITIES</th>
               <th className="col-unit">UNIT</th>
-              <th className="col-srp">{readOnly ? 'CAPTURED REFERENCE' : 'ACTIVE REFERENCE'}</th>
+              <th className="col-srp">{readOnly ? 'CAPTURED REFERENCE' : 'SRP'}</th>
               <th className="col-price">MONITORED PRICE</th>
               <th className="col-status">{referenceHeading} DIFF</th>
               <th className="col-previous">PREVIOUS DIFF</th>
@@ -388,6 +424,7 @@ export function DtiMonitoringSheet({
                       onClick={() => {
                         setSearchQuery('')
                         setSelectedCategory('ALL')
+                        setSelectedClassification('ALL')
                         setFilterMode('all')
                       }}
                     >

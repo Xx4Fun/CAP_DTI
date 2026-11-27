@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, ArrowRight, BadgeCheck, Building2, CalendarCheck, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp,
+  ArrowLeft, ArrowRight, BadgeCheck, Building2, CalendarCheck, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   ClipboardList, Clock, CloudOff, Compass, Eye, Fingerprint,
   History, LockKeyhole, LogOut, MapPin, PackageSearch, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2, TriangleAlert, UserRound, WifiOff,
 } from 'lucide-react'
@@ -883,7 +883,30 @@ export function HistoryPage({ session, online }: { session: FieldSession; online
       ) : page && !loading ? (
         <div className="field-quiet-state"><History /><strong>No accepted visits yet</strong><span>{online ? 'Server-accepted monitoring records will appear here.' : 'No accepted visits were saved on this page.'}</span></div>
       ) : null}
-      {page && page.last_page > 1 && <div className="pagination"><span>Showing {page.from}–{page.to} of {page.total}</span><div><button type="button" disabled={current <= 1 || (!online && !cacheRef.current.pages[current - 1])} onClick={() => setCurrent(current - 1)}>Previous</button><strong>Page {current} of {page.last_page}</strong><button type="button" disabled={current >= page.last_page || (!online && !cacheRef.current.pages[current + 1])} onClick={() => setCurrent(current + 1)}>Next</button></div></div>}
+      {page && page.last_page > 1 && (
+        <div className="pagination">
+          <span>Showing {page.from}–{page.to} of {page.total}</span>
+          <div>
+            <button
+              type="button"
+              aria-label="Previous page"
+              disabled={current <= 1 || (!online && !cacheRef.current.pages[current - 1])}
+              onClick={() => setCurrent(current - 1)}
+            >
+              <ChevronLeft size={18} aria-hidden="true" />
+            </button>
+            <strong>Page {current} of {page.last_page}</strong>
+            <button
+              type="button"
+              aria-label="Next page"
+              disabled={current >= page.last_page || (!online && !cacheRef.current.pages[current + 1])}
+              onClick={() => setCurrent(current + 1)}
+            >
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   </div>
 }

@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -39,7 +39,7 @@ describe('Field Officer PWA Responsive 1:1 Login Screen', () => {
     // Right column official DTI logo
     const logo = screen.getByAltText('DTI Official Logo')
     expect(logo).toBeInTheDocument()
-    expect(logo.getAttribute('src')).toBe('/branding/dti-logo.svg')
+    expect(logo.getAttribute('src')).toBe('/branding/dti-logo.png')
     expect(logo).toHaveClass('login-dti-logo')
 
     // Header & Subtitle

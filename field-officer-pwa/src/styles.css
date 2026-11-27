@@ -3840,21 +3840,21 @@ html, body, #root {
     flex-direction: row !important;
     gap: 8px;
     align-items: center;
-    flex-wrap: nowrap !important;
+    flex-wrap: wrap !important;
   }
   .dti-matrix-search-box {
-    flex: 1 1 auto;
-    min-width: 0;
+    flex: 1 1 100%;
+    width: 100%;
   }
   .dti-matrix-search-box input {
     height: 38px;
     font-size: 0.82rem;
   }
   .dti-matrix-category-select {
-    flex: 0 0 135px;
-    width: 135px;
-    min-width: 120px;
-    max-width: 140px;
+    flex: 1 1 calc(50% - 4px);
+    width: auto;
+    min-width: 0;
+    max-width: none;
   }
   .dti-matrix-category-select select {
     height: 38px;

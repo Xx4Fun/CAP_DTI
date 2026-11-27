@@ -253,6 +253,37 @@ describe('Field top-level pages', () => {
     await waitFor(() => expect(fixtures.writeSecret).toHaveBeenCalledWith('history:1', expect.objectContaining({ details: expect.objectContaining({ 9: expect.objectContaining({ client_uuid: 'accepted-1' }) }) })))
   })
 
+  it('paginates accepted server records with arrow navigation', async () => {
+    fixtures.history.mockImplementation((_token: string, pageNum: number) =>
+      Promise.resolve({
+        data: [{ id: pageNum, client_uuid: `accepted-${pageNum}`, status: 'accepted', finalized_at: '2026-08-28T01:00:00Z', received_at: '2026-08-28T01:02:00Z', representative_name: 'Ben', sync_source: 'online', items_count: 1, anomaly_count: 0, store: { id: 7, store_name: `Store Page ${pageNum}`, address: 'San Jose' }, items: [] }],
+        current_page: pageNum,
+        last_page: 4,
+        per_page: 10,
+        total: 40,
+        from: (pageNum - 1) * 10 + 1,
+        to: pageNum * 10,
+      })
+    )
+
+    render(<HistoryPage session={session} online />)
+
+    expect(await screen.findByText('Store Page 1')).toBeInTheDocument()
+    expect(screen.getByText('Page 1 of 4')).toBeInTheDocument()
+
+    const prevButton = screen.getByRole('button', { name: 'Previous page' })
+    const nextButton = screen.getByRole('button', { name: 'Next page' })
+
+    expect(prevButton).toBeDisabled()
+    expect(nextButton).not.toBeDisabled()
+
+    fireEvent.click(nextButton)
+
+    expect(await screen.findByText('Store Page 2')).toBeInTheDocument()
+    expect(screen.getByText('Page 2 of 4')).toBeInTheDocument()
+    expect(prevButton).not.toBeDisabled()
+  })
+
   it('shows encrypted cached History and cached details offline without calling the API', async () => {
     fixtures.readSecret.mockResolvedValue({
       updated_at: '2026-09-06T01:00:00Z',

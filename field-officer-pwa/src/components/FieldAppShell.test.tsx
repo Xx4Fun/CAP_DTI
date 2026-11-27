@@ -28,7 +28,7 @@ describe('FieldAppShell', () => {
     )
 
     expect(screen.getAllByAltText('DTI Official Logo')).toHaveLength(2)
-    expect(screen.getAllByAltText('DTI Official Logo')[0]).toHaveAttribute('src', '/branding/dti-logo.svg')
+    expect(screen.getAllByAltText('DTI Official Logo')[0]).toHaveAttribute('src', '/branding/dti-logo.png')
 
     const sidebar = within(container.querySelector('[data-testid="field-sidebar"]') as HTMLElement)
     const bottomNav = within(container.querySelector('[data-testid="field-bottom-nav"]') as HTMLElement)

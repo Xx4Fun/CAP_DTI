@@ -86,7 +86,7 @@ export function FieldAppShell({
         <aside className="field-sidebar" data-testid="field-sidebar" aria-label="Field monitoring navigation">
           <div className="field-sidebar-brand">
             <span className="field-logo-frame">
-              <img src="/branding/dti-logo.svg" alt="DTI Official Logo" />
+              <img src="/branding/dti-logo.png" alt="DTI Official Logo" />
             </span>
             <span>
               <strong>PRICE-Watch</strong>
@@ -135,7 +135,7 @@ export function FieldAppShell({
             <header className="field-mobile-header">
               <div className="field-mobile-brand">
                 <span className="field-logo-frame">
-                  <img src="/branding/dti-logo.svg" alt="DTI Official Logo" />
+                  <img src="/branding/dti-logo.png" alt="DTI Official Logo" />
                 </span>
                 <strong>PRICE-Watch</strong>
               </div>

@@ -9,7 +9,7 @@ export function AuthShell({ children, contentKey = 'login' }: { children: ReactN
     <div className="login-right-column">
       <div className="login-card">
         <header className="login-header">
-          <img src="/branding/dti-logo.svg" alt="DTI Official Logo" className="login-dti-logo" />
+          <img src="/branding/dti-logo.png" alt="DTI Official Logo" className="login-dti-logo" />
           <h1 className="login-title">PRICE-<span className="login-title-highlight">Watch</span></h1>
           <div className="login-subtitle-row" aria-label="DTI Field Monitoring">
             <span className="login-subtitle-line" />

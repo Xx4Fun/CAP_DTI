@@ -100,7 +100,7 @@ describe('DtiMonitoringSheet (FM-PSM-02 Digital Form)', () => {
     // 6 Columns, one per basis
     expect(screen.getByText('BASIC NECESSITIES AND PRIME COMMODITIES')).toBeInTheDocument()
     expect(screen.getByText('UNIT')).toBeInTheDocument()
-    expect(screen.getByText('ACTIVE REFERENCE')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'SRP' })).toBeInTheDocument()
     expect(screen.getByText('MONITORED PRICE')).toBeInTheDocument()
     expect(screen.getByText('SRP DIFF')).toBeInTheDocument()
     expect(screen.getByText('PREVIOUS DIFF')).toBeInTheDocument()
@@ -110,8 +110,9 @@ describe('DtiMonitoringSheet (FM-PSM-02 Digital Form)', () => {
     expect(screen.getByText(/Above the SRP/i)).toBeInTheDocument()
     expect(screen.getByText(/more than 10% over this store's last record/i)).toBeInTheDocument()
 
-    // Category dropdown
+    // Category and classification dropdowns
     expect(screen.getByRole('combobox', { name: /Filter by commodity category/i })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /Filter by commodity classification/i })).toBeInTheDocument()
 
     // Banners
     expect(screen.getByText('BASIC NECESSITIES')).toBeInTheDocument()
@@ -177,6 +178,45 @@ describe('DtiMonitoringSheet (FM-PSM-02 Digital Form)', () => {
     expect(screen.getByText('ABSOLUTE PURE Distilled Drinking Water (350ml)')).toBeInTheDocument()
     expect(screen.getByText('WILKINS Distilled (500mL)')).toBeInTheDocument()
     expect(screen.queryByText('Argentina Corned Beef (150g)')).not.toBeInTheDocument()
+  })
+
+  it('filters items correctly using the classification dropdown for Basic Necessities and Prime Commodities', () => {
+    render(
+      <DtiMonitoringSheet
+        store={mockStore}
+        draft={mockDraft}
+        bulletins={mockBulletins}
+        onUpdatePrice={vi.fn()}
+      />
+    )
+
+    const classSelect = screen.getByRole('combobox', { name: /Filter by commodity classification/i })
+    expect(classSelect).toBeInTheDocument()
+
+    // Initially both classifications are rendered
+    expect(screen.getByText('BASIC NECESSITIES')).toBeInTheDocument()
+    expect(screen.getByText('PRIME COMMODITIES')).toBeInTheDocument()
+    expect(screen.getByText('ABSOLUTE PURE Distilled Drinking Water (350ml)')).toBeInTheDocument()
+    expect(screen.getByText('Argentina Corned Beef (150g)')).toBeInTheDocument()
+
+    // Filter to Basic Necessities
+    fireEvent.change(classSelect, { target: { value: 'BASIC_NECESSITY' } })
+    expect(screen.getByText('BASIC NECESSITIES')).toBeInTheDocument()
+    expect(screen.queryByText('PRIME COMMODITIES')).not.toBeInTheDocument()
+    expect(screen.getByText('ABSOLUTE PURE Distilled Drinking Water (350ml)')).toBeInTheDocument()
+    expect(screen.queryByText('Argentina Corned Beef (150g)')).not.toBeInTheDocument()
+
+    // Filter to Prime Commodities
+    fireEvent.change(classSelect, { target: { value: 'PRIME_COMMODITY' } })
+    expect(screen.queryByText('BASIC NECESSITIES')).not.toBeInTheDocument()
+    expect(screen.getByText('PRIME COMMODITIES')).toBeInTheDocument()
+    expect(screen.queryByText('ABSOLUTE PURE Distilled Drinking Water (350ml)')).not.toBeInTheDocument()
+    expect(screen.getByText('Argentina Corned Beef (150g)')).toBeInTheDocument()
+
+    // Reset back to All
+    fireEvent.change(classSelect, { target: { value: 'ALL' } })
+    expect(screen.getByText('BASIC NECESSITIES')).toBeInTheDocument()
+    expect(screen.getByText('PRIME COMMODITIES')).toBeInTheDocument()
   })
 
   it('triggers onPrevious when bottom previous button is clicked', () => {

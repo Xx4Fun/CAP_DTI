@@ -368,7 +368,7 @@ describe('field workspace security flow', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Authenticate' }))
     expect(await screen.findByRole('heading', { name: 'Create device PIN' })).toBeInTheDocument()
     expect(screen.getByAltText('DTI Official Logo')).toBe(stableLogo)
-    expect(stableLogo).toHaveAttribute('src', '/branding/dti-logo.svg')
+    expect(stableLogo).toHaveAttribute('src', '/branding/dti-logo.png')
     expect(screen.getByAltText('DTI fair trade and consumer protection illustration')).toHaveAttribute('src', '/branding/login-artwork.webp')
     expect(screen.queryByText(/Replace temporary password/i)).not.toBeInTheDocument()
   })

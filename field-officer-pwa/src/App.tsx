@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, Building2, Check, CheckCircle2, ChevronLeft, Info,
+  ArrowLeft, Building2, Check, CheckCircle2, Info,
   CloudOff, LocateFixed, LockKeyhole, LogOut, MapPin,
   Fingerprint, Search, ShieldCheck,
   TriangleAlert, Wifi, WifiOff, X
@@ -985,7 +985,7 @@ function StartupGate() {
   }, [])
   return <main className="field-startup-gate">
     {visible && <div className="field-startup-status" role="status">
-      <img src="/branding/dti-logo.svg" alt="" />
+      <img src="/branding/dti-logo.png" alt="" />
       <span className="field-startup-spinner" aria-hidden="true" />
       <span>Opening secure workspace</span>
     </div>}
