@@ -72,3 +72,5 @@ services:
         sync: false
       - key: MAIL_FROM_NAME
         sync: false
+      - key: BREVO_API_KEY
+        sync: false

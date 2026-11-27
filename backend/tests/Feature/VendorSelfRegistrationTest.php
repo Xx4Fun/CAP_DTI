@@ -11,10 +11,12 @@ use App\Models\User;
 use App\Models\VendorRegistration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use RuntimeException;
+use Symfony\Component\Mailer\Exception\TransportException;
 use Tests\TestCase;
 
 class VendorSelfRegistrationTest extends TestCase
@@ -380,5 +382,41 @@ class VendorSelfRegistrationTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('data.delivery_status', 'unavailable')
             ->assertJsonPath('data.registration.status', 'approved');
+    }
+
+    public function test_brevo_mail_transport_sends_html_and_text_over_https(): void
+    {
+        Http::fake([
+            'https://api.brevo.com/v3/smtp/email' => Http::sequence()
+                ->push(['messageId' => '<brevo-test-123@brevo.test>'], 201)
+                ->push(['message' => 'unauthorized'], 401),
+        ]);
+
+        config([
+            'mail.default' => 'brevo',
+            'mail.from.address' => 'sender@example.test',
+            'mail.from.name' => 'PRICE-Watch DTI Antique',
+            'services.brevo.key' => 'xkeysib-test-only',
+            'services.brevo.endpoint' => 'https://api.brevo.com/v3/smtp/email',
+        ]);
+        Mail::purge('brevo');
+
+        Mail::to('vendor@example.test')->send(
+            new VendorRegistrationApprovedMail('Antique Mart', 'Maria Santos', 'https://vendor-pwa.example.test')
+        );
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://api.brevo.com/v3/smtp/email'
+                && $request->hasHeader('api-key', 'xkeysib-test-only')
+                && ($request['sender']['email'] ?? null) === 'sender@example.test'
+                && ($request['to'][0]['email'] ?? null) === 'vendor@example.test'
+                && str_contains((string) ($request['htmlContent'] ?? ''), 'Antique Mart')
+                && str_contains((string) ($request['textContent'] ?? ''), 'Antique Mart');
+        });
+
+        $this->expectException(TransportException::class);
+        Mail::to('vendor@example.test')->send(
+            new VendorRegistrationApprovedMail('Antique Mart', 'Maria Santos', 'https://vendor-pwa.example.test')
+        );
     }
 }

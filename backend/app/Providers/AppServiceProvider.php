@@ -2,12 +2,14 @@
 
 namespace App\Providers;
 
+use App\Mail\Transport\BrevoTransport;
 use App\Models\PersonalAccessToken;
 use App\Services\Admin\AuditTrailService;
 use App\Services\Receipt\Extraction\GeminiReceiptExtractor;
 use App\Services\Receipt\Extraction\ReceiptExtractor;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -53,6 +55,11 @@ class AppServiceProvider extends ServiceProvider
         if (request()->header('X-Forwarded-Proto') === 'https' || app()->environment('production')) {
             \Illuminate\Support\Facades\URL::forceScheme('https');
         }
+
+        Mail::extend('brevo', fn () => new BrevoTransport(
+            apiKey: trim((string) config('services.brevo.key')),
+            endpoint: (string) config('services.brevo.endpoint'),
+        ));
 
         RateLimiter::for('login', function (Request $request) {
             $email = Str::lower((string) $request->input('email'));
