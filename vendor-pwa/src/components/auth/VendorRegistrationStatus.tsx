@@ -182,7 +182,7 @@ export const VendorRegistrationStatus: React.FC<VendorRegistrationStatusProps> =
               <div>
                 <h2>Application Pending DTI Admin Approval</h2>
                 <p>
-                  Your vendor account and establishment details have been submitted to DTI Antique Provincial Office. Once an administrator reviews and approves your establishment, your Vendor Portal dashboard will unlock automatically.
+                  Your vendor account and establishment details have been submitted to DTI Antique Provincial Office. Once an administrator reviews your submission, we will send an update to <strong>{session.user.email}</strong> and unlock your Vendor Portal dashboard upon approval.
                 </p>
               </div>
             </div>
@@ -264,7 +264,7 @@ export const VendorRegistrationStatus: React.FC<VendorRegistrationStatusProps> =
           <div className="vendor-register-notice" style={{ marginTop: '20px' }}>
             <ShieldCheck size={18} />
             <span>
-              You can leave this page and sign in anytime with your email and password to check your approval status or access the portal once approved.
+              DTI Antique will send email updates to <strong>{session.user.email}</strong> when your application is approved or returned. You can also sign in anytime to check your status.
             </span>
           </div>
         </section>
