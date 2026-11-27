@@ -14,8 +14,11 @@ import { RebuttalWizard } from './components/rebuttal/RebuttalWizard';
 import { SrpDirectory } from './components/srp/SrpDirectory';
 import { AdvisoriesView } from './components/advisories/AdvisoriesView';
 import { VendorLogin } from './components/auth/VendorLogin';
+import { VendorRegistrationForm } from './components/auth/VendorRegistrationForm';
+import { VendorRegistrationStatus } from './components/auth/VendorRegistrationStatus';
 import { InvitationAccept } from './components/auth/InvitationAccept';
 import { NotificationSettingsModal } from './components/settings/NotificationSettingsModal';
+import { SignOutConfirmModal } from './components/common/SignOutConfirmModal';
 import { PwaUpdatePrompt } from './components/common/PwaUpdatePrompt';
 import { MessagesView } from './components/messages/MessagesView';
 import { AlertsDrawer } from './components/alerts/AlertsDrawer';
@@ -41,6 +44,7 @@ const invitationTokenFromUrl = () => window.location.pathname === '/vendor-invit
 export const App: React.FC = () => {
   const [invitationToken, setInvitationToken] = useState(invitationTokenFromUrl);
   const [session, setSession] = useState<VendorSession | null>(null);
+  const [registering, setRegistering] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [storageError, setStorageError] = useState('');
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
@@ -51,9 +55,15 @@ export const App: React.FC = () => {
       await flushWrites();
       await clearSession(session?.token);
       setSession(null);
+      setRegistering(false);
       setLoginNotice(notice);
     } catch (error) { storageFailure(error); }
   }, [session?.token]);
+
+  const handleSessionUpdated = useCallback(async (next: VendorSession) => {
+    await saveSession(next);
+    setSession(next);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -74,13 +84,48 @@ export const App: React.FC = () => {
         token={invitationToken}
         onDone={(notice) => {
           window.history.replaceState({}, '', '/');
+          setLoginNotice(notice);
           setInvitationToken(null);
-          signOut(notice);
+          void signOut(notice);
         }}
       />
     );
+  } else if (!session && registering) {
+    content = (
+      <VendorRegistrationForm
+        onRegistered={async (next) => {
+          await saveSession(next);
+          setRegistering(false);
+          setLoginNotice(null);
+          setSession(next);
+        }}
+        onBack={() => setRegistering(false)}
+      />
+    );
   } else if (!session) {
-    content = <VendorLogin notice={loginNotice} onSignedIn={async (next) => { await saveSession(next); setLoginNotice(null); setSession(next); }} />;
+    content = (
+      <VendorLogin
+        notice={loginNotice}
+        onSignedIn={async (next) => {
+          await saveSession(next);
+          setLoginNotice(null);
+          setSession(next);
+        }}
+        onStartRegistration={() => {
+          setLoginNotice(null);
+          setRegistering(true);
+        }}
+      />
+    );
+  } else if (session.account_state === 'pending_review' || session.account_state === 'rejected') {
+    content = (
+      <VendorRegistrationStatus
+        key={session.token}
+        session={session}
+        onSessionUpdated={handleSessionUpdated}
+        onSignOut={signOut}
+      />
+    );
   } else {
     content = <VendorWorkspace key={session.token} session={session} onSignOut={signOut} />;
   }
@@ -111,6 +156,7 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
   const [respondingToId, setRespondingToId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [signoutModalOpen, setSignoutModalOpen] = useState(false);
   const [clock, setClock] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -314,22 +360,6 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
     void vendorApi.logout(token).catch(() => { /* Local sign-out must not wait for network access. */ });
   };
 
-  const openDocument = async (notice: LegalNotice) => {
-    // Open the window synchronously so mobile browsers do not block it as a popup.
-    const opened = window.open('', '_blank');
-    try {
-      const url = URL.createObjectURL(await vendorApi.document(token, notice.id));
-      if (opened) opened.location.href = url; else window.location.assign(url);
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      // For portal delivery, the first open records receipt and starts the deadline; show it right away.
-      void loadCore();
-    } catch (error) {
-      opened?.close();
-      if (isSessionInvalid(error)) onSignOut('Your session ended. Sign in again to continue.');
-      throw new Error(apiError(error, 'The official document is not available yet.'));
-    }
-  };
-
   const submitResponse = async (notice: LegalNotice, draft: ResponseDraft, revision?: string) => {
     try {
       await enqueue(token, 'response', notice.id, notice.store_id, draft, revision);
@@ -417,7 +447,7 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
                   <RotateCw size={14} />
                   <span>Retry</span>
                 </button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void logout()}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSignoutModalOpen(true)}>
                   Sign out
                 </button>
               </div>
@@ -425,7 +455,7 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
           ) : (
             <div className="portal-loading-body">
               <div className="portal-loading-seal-wrap">
-                <img src="/branding/dti-logo.svg" alt="DTI Official Seal" className="portal-loading-logo" />
+                <img src="/branding/dti-logo.png" alt="DTI Official Seal" className="portal-loading-logo" />
                 <div className="portal-loading-spinner-ring" aria-hidden="true" />
               </div>
               <h2 className="portal-loading-title">Loading your establishment…</h2>
@@ -438,6 +468,14 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
             </div>
           )}
         </div>
+        <SignOutConfirmModal
+          isOpen={signoutModalOpen}
+          onClose={() => setSignoutModalOpen(false)}
+          onConfirm={() => {
+            setSignoutModalOpen(false);
+            void logout();
+          }}
+        />
       </div>
     );
   }
@@ -508,7 +546,15 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
         )}
 
         <main ref={mainRef} tabIndex={-1} className={`vendor-content ${activeTab === 'overview' ? 'vendor-content--dashboard' : ''} ${activeTab === 'messages' ? 'vendor-content--messages' : ''}`}>
-          {(activeTab === 'profile' || activeTab === 'rebuttals' || activeTab === 'notices') && <LocalWork token={token} storeId={activeTab === 'profile' ? undefined : storeId ?? undefined} operation={activeTab === 'profile' ? undefined : 'response'} hideDraftKey={respondingToId ? `response/${respondingToId}` : undefined} onResume={(target, kind) => { void transition(() => { if (kind === 'message') { setStoreId(target); setActiveTab('messages'); } else { const notice = notices.find((item) => item.id === target); if (notice) setStoreId(notice.store_id); setRespondingToId(target); setActiveTab('rebuttals'); } }); }} />}
+          {(activeTab === 'profile' || activeTab === 'rebuttals' || activeTab === 'notices') && (
+            <LocalWork
+              token={token}
+              storeId={activeTab === 'profile' ? undefined : store?.id}
+              operation={activeTab === 'profile' ? undefined : 'response'}
+              hideDraftKey={respondingTo ? `response/${respondingTo.id}` : undefined}
+              onResume={(id) => { const item = notices.find((n) => n.id === id); if (item) void startResponse(item); }}
+            />
+          )}
           {activeTab === 'profile' ? (
             // Outside the establishment check: an account with no linked store must still reach Sign out.
             <VendorProfile
@@ -524,7 +570,7 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
               }}
               onOpenNotifications={() => setSettingsOpen(true)}
               onChangePassword={changePassword}
-              onLogout={() => void logout()}
+              onLogout={() => setSignoutModalOpen(true)}
             />
           ) : !store ? (
             <div className="v-card portal-status">
@@ -542,6 +588,8 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
                   activeNotice={activeNotice}
                   onViewNotice={setSelectedNotice}
                   onRespondNotice={startResponse}
+                  recentNotices={storeNotices.slice(0, 3)}
+                  unreadMessagesCount={unreadMessages}
                 />
               )}
 
@@ -573,10 +621,21 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
               {activeTab === 'messages' && (
                 // Keyed by store: an alert can change the store while this stays open, and a draft or attachment
                 // written for one establishment must never be sent to another.
-                <MessagesView key={store.id} token={token} storeId={store.id} onSessionInvalid={endSession} onRead={refreshAfterRead} onViewNotice={(id) => {
-                  setSelectedNoticeId(id);
-                  if (!notices.some((notice) => notice.id === id)) void loadCore();
-                }} />
+                <MessagesView
+                  key={store.id}
+                  token={token}
+                  storeId={store.id}
+                  store={store}
+                  onSessionInvalid={endSession}
+                  onRead={refreshAfterRead}
+                  onViewNotice={(id) => {
+                    setSelectedNoticeId(id);
+                    if (!notices.some((notice) => notice.id === id)) void loadCore();
+                  }}
+                  onNavigateNotices={() => void changeTab('notices')}
+                  onOpenNotifications={() => setSettingsOpen(true)}
+                  onNavigateTab={(tab) => void changeTab(tab)}
+                />
               )}
 
               {activeTab === 'srp' && <SrpDirectory catalog={srp} stale={!online || reachability !== 'reachable' || Boolean(srpError)} error={srpError} onRetry={() => void loadSrp()} />}
@@ -589,7 +648,13 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
         </main>
       </div>
 
-      <NoticeDetailModal notice={selectedNotice} onClose={() => setSelectedNotice(null)} onStartRebuttal={startResponse} onOpenDocument={openDocument} />
+      <NoticeDetailModal
+        token={token}
+        notice={selectedNotice}
+        onClose={() => setSelectedNotice(null)}
+        onStartRebuttal={startResponse}
+        onDocumentViewed={() => { void loadCore(); }}
+      />
 
       <NotificationSettingsModal isOpen={settingsOpen} load={loadPreferences} onClose={() => setSettingsOpen(false)} onSave={savePreferences} />
 
@@ -602,6 +667,15 @@ const VendorWorkspace: React.FC<{ session: VendorSession; onSignOut: (notice: st
         onTabChange={changeTab}
         pendingNoticeCount={openNotices.length}
         unreadMessageCount={unreadMessages}
+      />
+
+      <SignOutConfirmModal
+        isOpen={signoutModalOpen}
+        onClose={() => setSignoutModalOpen(false)}
+        onConfirm={() => {
+          setSignoutModalOpen(false);
+          void logout();
+        }}
       />
     </div>
   );

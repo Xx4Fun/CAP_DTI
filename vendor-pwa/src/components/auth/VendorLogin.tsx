@@ -6,9 +6,10 @@ import { apiError, apiStatus, vendorApi } from '../../services/vendorApi';
 interface VendorLoginProps {
   notice?: string | null;
   onSignedIn: (session: VendorSession) => void | Promise<void>;
+  onStartRegistration?: () => void;
 }
 
-export const VendorLogin: React.FC<VendorLoginProps> = ({ notice, onSignedIn }) => {
+export const VendorLogin: React.FC<VendorLoginProps> = ({ notice, onSignedIn, onStartRegistration }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -49,7 +50,7 @@ export const VendorLogin: React.FC<VendorLoginProps> = ({ notice, onSignedIn }) 
         <div className="login-card">
           <header className="login-header">
             <img
-              src="/branding/dti-logo.svg"
+              src="/branding/dti-logo.png"
               alt="DTI Official Logo"
               className="login-dti-logo"
             />
@@ -141,9 +142,30 @@ export const VendorLogin: React.FC<VendorLoginProps> = ({ notice, onSignedIn }) 
             </button>
           </form>
 
-          <p className="login-invite-note">
-            Accounts are created through an invitation from DTI Antique. Use the link in your invitation email to set your password.
-          </p>
+          {onStartRegistration ? (
+            <div className="login-register-section">
+              <div className="login-divider" role="separator" aria-label="or">
+                <span className="login-divider-line" />
+                <span className="login-divider-text">or</span>
+                <span className="login-divider-line" />
+              </div>
+
+              <div className="login-register-prompt">
+                <span className="login-register-text">Don't have a vendor account yet?</span>{' '}
+                <button
+                  type="button"
+                  className="login-register-link"
+                  onClick={onStartRegistration}
+                >
+                  Create account
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="login-invite-note">
+              Register your establishment for DTI Antique review or sign in with your approved vendor credentials.
+            </p>
+          )}
 
           <footer className="login-footer">
             <div className="login-footer-guarantee">

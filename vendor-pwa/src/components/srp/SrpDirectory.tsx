@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, AlertTriangle, RotateCw } from 'lucide-react';
 import type { SrpCatalog, SrpItem } from '../../app/types';
-import { analyzeReference, formatPeso } from '../../app/rules';
+import { analyzeReference, formatClassification, formatPeso } from '../../app/rules';
 
 interface SrpDirectoryProps {
   catalog: SrpCatalog | null;
@@ -24,11 +24,29 @@ export const SrpDirectory: React.FC<SrpDirectoryProps> = ({ catalog, error, onRe
 
   const items = useMemo(() => catalog?.items ?? [], [catalog]);
   const categories = useMemo(() => Array.from(new Set(items.map((item) => item.category).filter((value): value is string => !!value))), [items]);
-  const classifications = useMemo(() => Array.from(new Set(items.map((item) => item.regulatory_classification).filter((value): value is string => !!value))), [items]);
+  const classifications = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of items) {
+      if (item.regulatory_classification) {
+        const formatted = formatClassification(item.regulatory_classification);
+        if (!map.has(formatted)) {
+          map.set(formatted, item.regulatory_classification);
+        }
+      }
+    }
+    return Array.from(map.entries()).map(([formatted, raw]) => ({ raw, formatted }));
+  }, [items]);
 
   const filteredItems = useMemo(() => items.filter((item) => {
     if (categoryFilter !== 'ALL' && item.category !== categoryFilter) return false;
-    if (classificationFilter !== 'ALL' && item.regulatory_classification !== classificationFilter) return false;
+    if (classificationFilter !== 'ALL') {
+      if (!item.regulatory_classification) return false;
+      const itemFormatted = formatClassification(item.regulatory_classification);
+      const filterFormatted = formatClassification(classificationFilter);
+      if (item.regulatory_classification !== classificationFilter && itemFormatted !== filterFormatted) {
+        return false;
+      }
+    }
     const query = search.trim().toLowerCase();
     return !query || item.commodity_name.toLowerCase().includes(query) || (item.category ?? '').toLowerCase().includes(query);
   }), [items, categoryFilter, classificationFilter, search]);
@@ -65,7 +83,9 @@ export const SrpDirectory: React.FC<SrpDirectoryProps> = ({ catalog, error, onRe
         </select>
         <select aria-label="Filter by classification" className="form-control" style={{ textOverflow: 'ellipsis' }} value={classificationFilter} onChange={(event) => { setClassificationFilter(event.target.value); setPage(1); }}>
           <option value="ALL">All Classifications</option>
-          {classifications.map((classification) => <option key={classification} value={classification}>{classification}</option>)}
+          {classifications.map(({ raw, formatted }) => (
+            <option key={raw} value={raw}>{formatted}</option>
+          ))}
         </select>
       </div>
 
@@ -96,7 +116,13 @@ export const SrpDirectory: React.FC<SrpDirectoryProps> = ({ catalog, error, onRe
                     <td><strong>{item.commodity_name}</strong></td>
                     <td>{item.unit ?? '—'}</td>
                     <td>{item.category ?? '—'}</td>
-                    <td>{item.regulatory_classification ? <span className="badge badge-navy">{item.regulatory_classification}</span> : '—'}</td>
+                    <td>
+                      {item.regulatory_classification ? (
+                        <span className={`badge ${item.regulatory_classification.toUpperCase().includes('PRIME') ? 'badge-info' : 'badge-navy'}`}>
+                          {formatClassification(item.regulatory_classification)}
+                        </span>
+                      ) : '—'}
+                    </td>
                     <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--dti-navy)' }}>
                       {formatPeso(item.reference.value)}
                     </td>

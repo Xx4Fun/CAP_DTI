@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { accountFor, assertOnline, cache, invalidateResource, resource, snapshot } from '../offline/workspace';
 import { storageFailure, withAccountLock } from '../offline/repository';
-import type { Advisory, Conversation, LegalNotice, StoreMessage, NotificationSettings, ResponseDraft, SrpCatalog, VendorOverview, VendorSession, VendorUser } from '../app/types';
+import type { Advisory, Conversation, LegalNotice, StoreMessage, NotificationSettings, ResponseDraft, SrpCatalog, VendorOverview, VendorRegistrationStatusPayload, VendorSession, VendorUser } from '../app/types';
 
 const client = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api',
@@ -13,6 +13,17 @@ const auth = (token: string) => ({ headers: { Authorization: `Bearer ${token}` }
 export const vendorApi = {
   async login(email: string, password: string): Promise<VendorSession> {
     return (await client.post('/vendor/login', { email, password })).data;
+  },
+  async register(form: FormData): Promise<VendorSession> {
+    return (await client.post('/vendor/register', form, { timeout: 120_000 })).data;
+  },
+  async registrationStatus(token: string): Promise<VendorRegistrationStatusPayload> {
+    assertOnline();
+    return (await client.get('/vendor/registration', auth(token))).data.data;
+  },
+  async resubmitRegistration(token: string, form: FormData): Promise<VendorRegistrationStatusPayload> {
+    assertOnline();
+    return (await client.post('/vendor/registration/resubmit', form, { ...auth(token), timeout: 120_000 })).data.data;
   },
   async logout(token: string): Promise<void> {
     await client.post('/vendor/logout', {}, auth(token));

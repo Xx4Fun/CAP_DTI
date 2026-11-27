@@ -1,15 +1,46 @@
 export type ComplianceStatus = 'IN_GOOD_STANDING' | 'UNDER_INQUIRY' | 'SHOW_CAUSE_ISSUED';
 
+export type VendorAccountState = 'active' | 'pending_review' | 'rejected';
+
 export interface VendorUser {
   id: number;
   name: string;
   email: string;
+  role?: string;
+}
+
+export interface VendorRegistrationRecord {
+  id: number;
+  user_id: number;
+  store_id: number | null;
+  store_name: string;
+  owner_name: string;
+  representative_title: 'Owner' | 'Manager';
+  dti_sec_number: string | null;
+  address: string;
+  latitude: number;
+  longitude: number;
+  image_path: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  rejection_reason: string | null;
+  submitted_at: string | null;
+  reviewed_at: string | null;
 }
 
 export interface VendorSession {
   token: string;
   expires_at: string;
   user: VendorUser;
+  account_state?: VendorAccountState;
+  registration?: VendorRegistrationRecord | null;
+}
+
+export interface VendorRegistrationStatusPayload {
+  account_state: VendorAccountState;
+  user: VendorUser;
+  registration: VendorRegistrationRecord | null;
+  token?: string;
+  expires_at?: string;
 }
 
 export interface CurrentRepresentative { name: string; title: 'Owner' | 'Manager'; updated_at: string }

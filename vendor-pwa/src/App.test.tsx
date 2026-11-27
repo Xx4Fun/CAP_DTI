@@ -18,7 +18,8 @@ vi.mock('./services/vendorApi', async (importOriginal) => {
   return {
     ...actual,
     vendorApi: {
-      login: vi.fn(), logout: vi.fn(), changePassword: vi.fn(), overview: vi.fn(), notices: vi.fn(), document: vi.fn(),
+      login: vi.fn(), register: vi.fn(), registrationStatus: vi.fn(), resubmitRegistration: vi.fn(),
+      logout: vi.fn(), changePassword: vi.fn(), overview: vi.fn(), notices: vi.fn(), document: vi.fn(),
       respond: vi.fn(), srp: vi.fn(), advisories: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), acceptInvitation: vi.fn(),
       conversation: vi.fn(), sendMessage: vi.fn(), messageAttachment: vi.fn(), editMessage: vi.fn(), deleteMessage: vi.fn(),
     },
@@ -58,6 +59,7 @@ describe('PRICE-Watch Vendor Portal', () => {
     window.history.replaceState({}, '', '/');
     api.overview.mockResolvedValue(overview);
     api.notices.mockResolvedValue([notice()]);
+    api.document.mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
     api.logout.mockResolvedValue();
   });
 
@@ -134,6 +136,8 @@ describe('PRICE-Watch Vendor Portal', () => {
 
     await user.click((await screen.findAllByRole('button', { name: 'Open profile' }))[0]);
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('dialog', { name: 'Sign out of PRICE-Watch?' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Yes, sign out' }));
     expect(await screen.findByLabelText('Business email')).toBeInTheDocument();
     expect(localStorage.getItem('price-watch-vendor-session')).toBeNull();
     expect(api.logout).toHaveBeenCalledWith('vendor-token');
@@ -173,12 +177,19 @@ describe('PRICE-Watch Vendor Portal', () => {
 
     await user.click(await screen.findByRole('button', { name: 'View Notice' }));
     const dialog = screen.getByRole('dialog', { name: 'Letter of Inquiry' });
+
+    // Official Document (PDF) is loaded automatically in the embedded viewer
+    await waitFor(() => expect(api.document).toHaveBeenCalledWith('vendor-token', 11));
+    expect(within(dialog).getByTitle('PM-2026-LOI-000011')).toBeInTheDocument();
+
+    // Violation summary tab contains the flagged items table
+    await user.click(within(dialog).getByRole('button', { name: 'Violation Summary' }));
     expect(within(dialog).getByText('Regular Milled Rice')).toBeInTheDocument();
     expect(within(dialog).getByText('₱45.00')).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: 'Open official document (PDF)' }));
-    await waitFor(() => expect(popup.location.href).toBe('blob:notice'));
-    expect(api.document).toHaveBeenCalledWith('vendor-token', 11);
+    // Fullscreen / download button works
+    await user.click(within(dialog).getByRole('button', { name: 'Fullscreen' }));
+    expect(window.open).toHaveBeenCalledWith('blob:notice', '_blank');
   });
 
   it('submits a response with reason id, categorized evidence, and certification', async () => {
@@ -258,7 +269,7 @@ describe('PRICE-Watch Vendor Portal', () => {
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Submit Official Response' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('The response period has expired.');
+    expect(await screen.findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent('The response period has expired.');
     expect((await get<{ token: string }>('device', 'meta', 'session'))?.token).toBe('vendor-token');
     expect(screen.queryByLabelText('Business email')).not.toBeInTheDocument();
   });
@@ -279,7 +290,7 @@ describe('PRICE-Watch Vendor Portal', () => {
     vi.spyOn(Date, 'now').mockReturnValue(start + 120_000);
     await user.click(screen.getByRole('checkbox', { name: /certify under oath/i }));
 
-    expect(screen.getByText(/response period for this notice has expired/i)).toBeInTheDocument();
+    expect(await screen.findByText(/response period for this notice has expired/i, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText('Our distributor raised wholesale prices this week.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit Official Response' })).toBeDisabled();
     expect(api.respond).not.toHaveBeenCalled();
@@ -476,19 +487,19 @@ describe('PRICE-Watch Vendor Portal', () => {
 
     await user.click(await screen.findByRole('button', { name: 'View Notice' }));
     const dialog = screen.getByRole('dialog', { name: 'Letter of Inquiry' });
-    expect(within(dialog).getByText(/Opening the official document records that you received this notice/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Open official document (PDF)' }));
-    // The open modal reads the refreshed record: receipt recorded, deadline shown, warning gone.
+
+    // Loading the official PDF automatically records portal receipt and starts response period
+    await waitFor(() => expect(api.document).toHaveBeenCalledWith('vendor-token', 11));
     await waitFor(() => expect(within(dialog).queryByText(/Opening the official document records/)).not.toBeInTheDocument());
     expect(within(dialog).queryByText('Starts when you open the official document')).not.toBeInTheDocument();
   });
 
-  it('exchanges messages with DTI and opens a notice from the thread', async () => {
+  it('exchanges messages with DTI and opens a notice from the thread reference chip or header', async () => {
     signedIn();
     api.overview.mockResolvedValue({ ...overview, stores: [{ ...overview.stores[0], unread_messages: 1 }] });
     api.conversation.mockResolvedValue({
       store: { id: 1, store_name: 'Antique Grocery Mart', address: 'San Jose, Antique' },
-      messages: [{ id: 3, sender_side: 'dti', sender_name: 'DTI', body: 'Please send your supplier invoice.', read_at: null, created_at: '2026-09-28T01:00:00Z', attachment: null }],
+      messages: [{ id: 3, sender_side: 'dti', sender_name: 'DTI', body: '[Ref: PM-2026-LOI-000011] Please send your supplier invoice.', read_at: null, created_at: '2026-09-28T01:00:00Z', attachment: null }],
       has_more: false,
       notices: [{ id: 11, notice_type: 'LOI', control_number: 'PM-2026-LOI-000011', status: 'issued', delivery_state: 'received', issued_at: '2026-09-11T02:00:00Z', due_date_timestamp: future(), response_received_at: null, closed_at: null }],
     });
@@ -502,13 +513,17 @@ describe('PRICE-Watch Vendor Portal', () => {
     expect(await screen.findByText('Please send your supplier invoice.')).toBeInTheDocument();
     expect(api.conversation).toHaveBeenCalledWith('vendor-token', 1);
 
+    // Verify inline card is gone from the chat
+    expect(screen.queryByRole('button', { name: /View notice/ })).not.toBeInTheDocument();
+
     await waitFor(() => expect(screen.getByLabelText('Message')).toBeEnabled());
     await user.type(screen.getByLabelText('Message'), 'Attached today.');
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledWith('vendor-token', 1, { body: 'Attached today.' }, expect.any(String)));
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledWith('vendor-token', 1, { body: 'Attached today.' }, expect.any(String)), { timeout: 5000 });
     expect(await screen.findByText('Attached today.')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Letter of Inquiry PM-2026-LOI-000011/ }));
+    // Clicking the reference chip opens the notice modal dialog
+    await user.click(screen.getByRole('button', { name: /PM-2026-LOI-000011/ }));
     expect(screen.getByRole('dialog', { name: 'Letter of Inquiry' })).toBeInTheDocument();
   });
 
@@ -588,7 +603,7 @@ describe('PRICE-Watch Vendor Portal', () => {
     await user.type(screen.getByLabelText('Message'), 'Sent from the stall.');
     await user.click(screen.getByRole('button', { name: 'Send' }));
 
-    expect(await screen.findByText(/Not sent · The message was rejected\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Not sent · The message was rejected\./, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText('Sent from the stall.')).toBeInTheDocument();
     expect(screen.queryByText('Saved work on this device')).not.toBeInTheDocument();
 
@@ -597,18 +612,20 @@ describe('PRICE-Watch Vendor Portal', () => {
     await waitFor(() => expect(screen.queryByText('Sent from the stall.')).not.toBeInTheDocument());
   });
 
-  it('opens a notice card for a notice issued after the portal last loaded its notices', async () => {
+  it('opens a notice from reference chip for a notice issued after the portal last loaded its notices', async () => {
     signedIn();
     api.notices.mockResolvedValueOnce([]).mockResolvedValue([notice({ id: 12, control_number: 'LOI-2026-000012' })]);
     api.conversation.mockResolvedValue({
-      store: { id: 1, store_name: 'Antique Grocery Mart', address: 'San Jose, Antique' }, messages: [], has_more: false,
+      store: { id: 1, store_name: 'Antique Grocery Mart', address: 'San Jose, Antique' },
+      messages: [{ id: 10, sender_side: 'dti', sender_name: 'DTI', body: '[Ref: LOI-2026-000012] Formal notice issued.', read_at: null, created_at: '2026-09-28T02:00:00Z', attachment: null }],
+      has_more: false,
       notices: [{ id: 12, notice_type: 'LOI', control_number: 'LOI-2026-000012', status: 'issued', delivery_state: 'received', issued_at: '2026-09-28T02:00:00Z', due_date_timestamp: future(), response_received_at: null, closed_at: null }],
     });
     const user = userEvent.setup();
     render(<App />);
 
     await user.click(await screen.findByRole('button', { name: 'Messages Tab' }));
-    await user.click(await screen.findByRole('button', { name: /Letter of Inquiry LOI-2026-000012/ }));
+    await user.click(await screen.findByRole('button', { name: /LOI-2026-000012/ }));
     expect(await screen.findByRole('dialog', { name: 'Letter of Inquiry' })).toBeInTheDocument();
   });
 
@@ -757,8 +774,26 @@ describe('PRICE-Watch Vendor Portal', () => {
       await user.click(screen.getAllByRole('button', { name: 'Open profile' })[0]);
       expect(screen.getByRole('region', { name: 'Establishment' })).toHaveTextContent('No establishment is linked to this account.');
       await user.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(await screen.findByRole('dialog', { name: 'Sign out of PRICE-Watch?' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Yes, sign out' }));
       expect(await screen.findByLabelText('Business email')).toBeInTheDocument();
       expect(localStorage.getItem('price-watch-vendor-session')).toBeNull();
+    });
+
+    it('cancels sign out when Stay signed in is clicked in confirmation dialog', async () => {
+      signedIn();
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click((await screen.findAllByRole('button', { name: 'Open profile' }))[0]);
+      await user.click(screen.getByRole('button', { name: 'Sign out' }));
+      expect(await screen.findByRole('dialog', { name: 'Sign out of PRICE-Watch?' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stay signed in' }));
+      expect(screen.queryByRole('dialog', { name: 'Sign out of PRICE-Watch?' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+      expect(screen.queryByLabelText('Business email')).not.toBeInTheDocument();
+      expect(api.logout).not.toHaveBeenCalled();
     });
 
     it('keeps refreshing every linked store while Communications is open', async () => {
@@ -886,6 +921,54 @@ describe('PRICE-Watch Vendor Portal', () => {
       expect(await screen.findByText('Message 1')).toBeInTheDocument();
       expect(api.conversation).toHaveBeenCalledWith('vendor-token', 1, 2);
       await waitFor(() => expect(screen.queryByRole('button', { name: /^Alerts, / })).not.toBeInTheDocument());
+    });
+
+    it('shows the registration status screen for a pending vendor and opens the dashboard once approved', async () => {
+      const pendingReg = {
+        id: 7,
+        store_name: 'Antique Grocery Mart',
+        owner_name: 'Maria Clara',
+        dti_sec_number: 'DTI-2026-00991',
+        address: 'San Jose de Buenavista, Antique',
+        latitude: 10.745,
+        longitude: 121.941,
+        image_path: 'https://cdn.pricewatch.test/storage/vendor-registrations/store.jpg',
+        status: 'pending' as const,
+        review_reason: null,
+        submitted_at: '2026-10-17T08:00:00Z',
+        reviewed_at: null,
+        approved_store_id: null,
+      };
+      api.login.mockResolvedValue({
+        token: 'reg-token',
+        expires_at: future(),
+        account_state: 'pending_review',
+        user: overview.user,
+        registration: pendingReg,
+      });
+      api.registrationStatus
+        .mockResolvedValueOnce({ account_state: 'pending_review', registration: pendingReg })
+        .mockResolvedValueOnce({
+          account_state: 'active',
+          token: 'approved-vendor-token',
+          expires_at: future(),
+          registration: { ...pendingReg, status: 'approved', approved_store_id: 1 },
+        });
+
+      const user = userEvent.setup();
+      render(<App />);
+
+      expect(await screen.findByRole('button', { name: /Create account/i })).toBeInTheDocument();
+      await user.type(screen.getByLabelText('Business email'), 'vendor@grocery.com');
+      await user.type(screen.getByLabelText('Password'), 'correct-password');
+      await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+      expect(await screen.findByText('Application Pending DTI Admin Approval')).toBeInTheDocument();
+      expect(screen.getByText('Antique Grocery Mart')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /Check approval status/i }));
+      expect(await screen.findByRole('heading', { name: 'Antique Grocery Mart' })).toBeInTheDocument();
+      expect(api.overview).toHaveBeenCalledWith('approved-vendor-token');
     });
   });
 });

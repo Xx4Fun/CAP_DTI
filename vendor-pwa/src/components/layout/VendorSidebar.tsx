@@ -44,7 +44,7 @@ export const VendorSidebar: React.FC<VendorSidebarProps> = ({
       {/* 1. Official DTI & PRICE-Watch Brand Header (Mimics Field Monitoring) */}
       <div className="sidebar-brand-header">
         <span className="sidebar-logo-frame">
-          <img src="/branding/dti-logo.svg" alt="DTI Official Logo" />
+          <img src="/branding/dti-logo.png" alt="DTI Official Logo" />
         </span>
         <span>
           <strong>PRICE-Watch</strong>

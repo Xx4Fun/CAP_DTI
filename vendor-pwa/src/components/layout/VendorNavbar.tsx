@@ -32,7 +32,7 @@ export const VendorNavbar: React.FC<VendorNavbarProps> = ({
       <div className="vendor-header-top">
         <div className="vendor-brand">
           <span className="brand-logo-frame">
-            <img src="/branding/dti-logo.svg" alt="DTI Official Logo" className="brand-logo" />
+            <img src="/branding/dti-logo.png" alt="DTI Official Logo" className="brand-logo" />
           </span>
           <div className="brand-text">
             <div className="brand-name">

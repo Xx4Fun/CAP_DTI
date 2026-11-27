@@ -100,6 +100,50 @@ export const formatPeso = (value: number | string | null | undefined) => {
   return parsed === null ? '—' : `₱${parsed.toFixed(2)}`;
 };
 
+/**
+ * Strips duplicate packaging units (e.g. preventing 'SABA (155G) (155G)' or 'ESPERMA (#03) (#03)').
+ */
+export function cleanCommodityTitle(name?: string | null, unit?: string | null): string {
+  if (!name) return 'Commodity';
+  const trimmedName = name.trim();
+  if (!unit) return trimmedName || 'Commodity';
+  const cleanUnit = unit.trim().replace(/^\((.*)\)$/, '$1').trim();
+  if (!cleanUnit) return trimmedName || 'Commodity';
+
+  // Check if trimmedName already mentions this unit
+  const escapedUnit = cleanUnit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const unitRegex = new RegExp(`(\\(${escapedUnit}\\)|\\b${escapedUnit}\\b|#${escapedUnit.replace(/^#/, '')})`, 'i');
+  if (unitRegex.test(trimmedName)) {
+    return trimmedName;
+  }
+  return `${trimmedName} (${cleanUnit})`;
+}
+
+export function formatVariance(variancePercent: number | string | null | undefined): string {
+  const value = toNumber(variancePercent);
+  if (value === null) return '—';
+  const prefix = value > 0 ? '+' : '';
+  return `${prefix}${value.toFixed(1)}%`;
+}
+
+export const formatClassification = (value: string | null | undefined): string => {
+  if (!value) return '—';
+  const trimmed = value.trim();
+  if (!trimmed) return '—';
+  const normalized = trimmed.toUpperCase().replace(/\s+/g, '_');
+  if (normalized === 'BASIC_NECESSITY' || normalized === 'BASIC_NECESSITIES') {
+    return 'Basic Necessity';
+  }
+  if (normalized === 'PRIME_COMMODITY' || normalized === 'PRIME_COMMODITIES') {
+    return 'Prime Commodity';
+  }
+  return trimmed
+    .toLowerCase()
+    .split(/[_\s]+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+};
+
 export const formatDate = (value: string | null | undefined, withTime = false) => {
   if (!value) return 'Not recorded';
   const date = new Date(value);

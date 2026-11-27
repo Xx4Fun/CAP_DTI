@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileText, Send, ChevronRight, Clock } from 'lucide-react';
+import { FileText, Send, ChevronRight, Clock, AlertCircle, FileWarning } from 'lucide-react';
 import type { LegalNotice } from '../../app/types';
 import { canRespond, formatDate, noticeStatusLabel } from '../../app/rules';
 import { CountdownBadge } from '../common/CountdownBadge';
@@ -19,7 +19,7 @@ export const ActiveNoticeBanner: React.FC<ActiveNoticeBannerProps> = ({ notice, 
     <section className={`active-notice-card ${isSco ? 'notice-sco' : 'notice-loi'}`} aria-label="Active regulatory notice">
       <div className="notice-card-header">
         <div className="notice-type-pill">
-          <span className="notice-dot" />
+          {isSco ? <FileWarning size={14} /> : <AlertCircle size={14} />}
           <span className="notice-type-name">{isSco ? 'Show Cause Order' : 'Letter of Inquiry'}</span>
         </div>
         {notice.status === 'issued' ? <CountdownBadge dueAt={['received', 'refused'].includes(notice.delivery_state) ? notice.due_date_timestamp : null} portal={notice.intended_delivery_method === 'portal'} /> : <span className="countdown-badge pending">{noticeStatusLabel(notice)}</span>}

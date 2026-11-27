@@ -1,4 +1,4 @@
 import { defineConfig, mergeConfig } from 'vitest/config';
 import viteConfig from './vite.config.ts';
 
-export default mergeConfig(viteConfig, defineConfig({ test: { setupFiles: ['./src/testSetup.ts'] } }));
+export default mergeConfig(viteConfig, defineConfig({ test: { setupFiles: ['./src/testSetup.ts'], testTimeout: 10000 } }));

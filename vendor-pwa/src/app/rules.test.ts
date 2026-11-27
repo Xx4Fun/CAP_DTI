@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeReference, initials, needsVendorAction, noticeStatusLabel, responseBlockedReason } from './rules';
+import {
+  analyzeReference,
+  cleanCommodityTitle,
+  formatClassification,
+  formatVariance,
+  initials,
+  needsVendorAction,
+  noticeStatusLabel,
+  responseBlockedReason,
+} from './rules';
 import type { LegalNotice, SrpReference } from './types';
 
 const reference = (type: SrpReference['type'], value: number): SrpReference => ({
@@ -78,5 +87,70 @@ describe('initials', () => {
     expect(initials('  maria  clara  delos santos ')).toBe('MC');
     expect(initials('Maria')).toBe('M');
     expect(initials('')).toBe('');
+  });
+});
+
+describe('formatClassification', () => {
+  it('formats raw database enums into human-readable labels', () => {
+    expect(formatClassification('BASIC_NECESSITY')).toBe('Basic Necessity');
+    expect(formatClassification('PRIME_COMMODITY')).toBe('Prime Commodity');
+    expect(formatClassification('BASIC_NECESSITIES')).toBe('Basic Necessity');
+    expect(formatClassification('PRIME_COMMODITIES')).toBe('Prime Commodity');
+  });
+
+  it('handles mixed case and spaced variants', () => {
+    expect(formatClassification('basic_necessity')).toBe('Basic Necessity');
+    expect(formatClassification('prime commodity')).toBe('Prime Commodity');
+    expect(formatClassification('Basic Necessities')).toBe('Basic Necessity');
+  });
+
+  it('handles null, undefined and empty values gracefully', () => {
+    expect(formatClassification(null)).toBe('—');
+    expect(formatClassification(undefined)).toBe('—');
+    expect(formatClassification('')).toBe('—');
+    expect(formatClassification('   ')).toBe('—');
+  });
+
+  it('formats custom classifications into title case', () => {
+    expect(formatClassification('ESSENTIAL_MEDICINE')).toBe('Essential Medicine');
+  });
+});
+
+describe('cleanCommodityTitle', () => {
+  it('prevents duplicating packaging units when already in commodity name', () => {
+    expect(cleanCommodityTitle('SABA PHILIPPINES SARDINES (155G)', '155G')).toBe('SABA PHILIPPINES SARDINES (155G)');
+    expect(cleanCommodityTitle('ANGEL FILLED MILK (370ML)', '370ML')).toBe('ANGEL FILLED MILK (370ML)');
+    expect(cleanCommodityTitle('5-STAR ESPERMA WHITE (20PCS./PACK) (#03)', '(#03)')).toBe('5-STAR ESPERMA WHITE (20PCS./PACK) (#03)');
+    expect(cleanCommodityTitle('KOPIKO BLACK (30G)', '(30G)')).toBe('KOPIKO BLACK (30G)');
+  });
+
+  it('appends unit in parentheses when not present in commodity name', () => {
+    expect(cleanCommodityTitle('BEAR BRAND POWDERED MILK', '300g')).toBe('BEAR BRAND POWDERED MILK (300g)');
+    expect(cleanCommodityTitle('SINANDOMENG RICE', '1kg')).toBe('SINANDOMENG RICE (1kg)');
+  });
+
+  it('handles null, empty, or undefined safely', () => {
+    expect(cleanCommodityTitle(null, '155g')).toBe('Commodity');
+    expect(cleanCommodityTitle('RICE', null)).toBe('RICE');
+    expect(cleanCommodityTitle('', '')).toBe('Commodity');
+  });
+});
+
+describe('formatVariance', () => {
+  it('formats positive variances with a plus prefix and 1 decimal place', () => {
+    expect(formatVariance(2.3)).toBe('+2.3%');
+    expect(formatVariance('17.6')).toBe('+17.6%');
+    expect(formatVariance(0.04)).toBe('+0.0%');
+  });
+
+  it('formats negative variances and zero without plus', () => {
+    expect(formatVariance(0)).toBe('0.0%');
+    expect(formatVariance(-5.2)).toBe('-5.2%');
+  });
+
+  it('returns a dash for null or non-numeric values', () => {
+    expect(formatVariance(null)).toBe('—');
+    expect(formatVariance(undefined)).toBe('—');
+    expect(formatVariance('')).toBe('—');
   });
 });
