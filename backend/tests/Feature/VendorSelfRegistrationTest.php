@@ -3,13 +3,18 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Vendor\VendorAuthController;
+use App\Mail\VendorRegistrationApprovedMail;
+use App\Mail\VendorRegistrationRejectedMail;
+use App\Mail\VendorRegistrationSubmittedMail;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\VendorRegistration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
+use RuntimeException;
 use Tests\TestCase;
 
 class VendorSelfRegistrationTest extends TestCase
@@ -261,5 +266,119 @@ class VendorSelfRegistrationTest extends TestCase
             ->assertJsonPath('data.registration.store_name', 'Elena Super Mini Mart');
 
         $this->assertSame('pending', VendorRegistration::findOrFail($registrationId)->status);
+    }
+
+    public function test_registration_lifecycle_queues_emails_and_handles_mail_failures_gracefully(): void
+    {
+        Mail::fake();
+        config()->set('app.vendor_pwa_url', 'https://vendor-pwa.example.test/');
+
+        $registerResponse = $this->post('/api/vendor/register', [
+            'name' => 'Marco Reyes',
+            'email' => 'marco@antiquehardware.test',
+            'password' => 'VendorSecurePass123!',
+            'password_confirmation' => 'VendorSecurePass123!',
+            'store_name' => 'Antique Hardware',
+            'owner_name' => 'Marco Reyes',
+            'representative_title' => 'Owner',
+            'address' => 'Trade Town, San Jose de Buenavista, Antique',
+            'latitude' => 10.7424,
+            'longitude' => 121.9406,
+            'image' => UploadedFile::fake()->image('hardware.jpg', 640, 480),
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $registerResponse->assertJsonPath('delivery_status', 'queued');
+        Mail::assertQueued(VendorRegistrationSubmittedMail::class, function (VendorRegistrationSubmittedMail $mail) {
+            $mail->assertSeeInHtml('Antique Hardware');
+            $mail->assertSeeInText('Antique Hardware');
+
+            return $mail->hasTo('marco@antiquehardware.test')
+                && $mail->storeName === 'Antique Hardware'
+                && $mail->portalUrl === 'https://vendor-pwa.example.test'
+                && $mail->isResubmission === false;
+        });
+
+        $registrationId = $registerResponse->json('registration.id');
+        $vendorToken = $registerResponse->json('token');
+
+        // Reject queues feedback email with exact rejection reason.
+        Sanctum::actingAs($this->admin);
+        $this->postJson("/api/admin/vendor-registrations/{$registrationId}/reject", [
+            'reason' => 'Please upload a clearer storefront photo.',
+        ])->assertOk()
+            ->assertJsonPath('data.delivery_status', 'queued');
+
+        Mail::assertQueued(VendorRegistrationRejectedMail::class, function (VendorRegistrationRejectedMail $mail) {
+            $mail->assertSeeInHtml('Please upload a clearer storefront photo.');
+            $mail->assertSeeInText('Please upload a clearer storefront photo.');
+
+            return $mail->hasTo('marco@antiquehardware.test')
+                && $mail->storeName === 'Antique Hardware'
+                && $mail->rejectionReason === 'Please upload a clearer storefront photo.'
+                && $mail->portalUrl === 'https://vendor-pwa.example.test';
+        });
+
+        // Resubmit queues resubmission confirmation email.
+        $this->app['auth']->forgetGuards();
+        $this->withToken($vendorToken)->post('/api/vendor/registration/resubmit', [
+            'name' => 'Marco Reyes',
+            'store_name' => 'Antique Hardware Plus',
+            'owner_name' => 'Marco Reyes',
+            'representative_title' => 'Owner',
+            'address' => 'Trade Town, San Jose de Buenavista, Antique',
+            'latitude' => 10.7425,
+            'longitude' => 121.9407,
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.delivery_status', 'queued');
+
+        Mail::assertQueued(VendorRegistrationSubmittedMail::class, function (VendorRegistrationSubmittedMail $mail) {
+            return $mail->hasTo('marco@antiquehardware.test')
+                && $mail->storeName === 'Antique Hardware Plus'
+                && $mail->isResubmission === true;
+        });
+
+        // Approve queues approval email.
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs($this->admin);
+        $this->postJson("/api/admin/vendor-registrations/{$registrationId}/approve", [
+            'mode' => 'create_new',
+        ])->assertOk()
+            ->assertJsonPath('data.delivery_status', 'queued');
+
+        Mail::assertQueued(VendorRegistrationApprovedMail::class, function (VendorRegistrationApprovedMail $mail) {
+            $mail->assertSeeInHtml('Antique Hardware Plus');
+            $mail->assertSeeInText('Antique Hardware Plus');
+
+            return $mail->hasTo('marco@antiquehardware.test')
+                && $mail->storeName === 'Antique Hardware Plus'
+                && $mail->portalUrl === 'https://vendor-pwa.example.test';
+        });
+
+        // If mail queueing throws, DB commit still succeeds and delivery_status is unavailable.
+        Mail::shouldReceive('to')->andThrow(new RuntimeException('SMTP unavailable'));
+        $fallbackRegister = $this->post('/api/vendor/register', [
+            'name' => 'Ana Lim',
+            'email' => 'ana@limstore.test',
+            'password' => 'VendorSecurePass123!',
+            'password_confirmation' => 'VendorSecurePass123!',
+            'store_name' => 'Lim Store',
+            'owner_name' => 'Ana Lim',
+            'representative_title' => 'Owner',
+            'address' => 'San Jose de Buenavista, Antique',
+            'latitude' => 10.7424,
+            'longitude' => 121.9406,
+            'image' => UploadedFile::fake()->image('lim.jpg', 640, 480),
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $fallbackRegister->assertJsonPath('delivery_status', 'unavailable');
+        $fallbackId = $fallbackRegister->json('registration.id');
+
+        Sanctum::actingAs($this->admin);
+        $this->postJson("/api/admin/vendor-registrations/{$fallbackId}/approve", [
+            'mode' => 'create_new',
+        ])->assertOk()
+            ->assertJsonPath('data.delivery_status', 'unavailable')
+            ->assertJsonPath('data.registration.status', 'approved');
     }
 }

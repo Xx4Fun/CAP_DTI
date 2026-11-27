@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Vendor\VendorAuthController;
+use App\Mail\VendorRegistrationApprovedMail;
+use App\Mail\VendorRegistrationRejectedMail;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\VendorInvitation;
 use App\Models\VendorRegistration;
 use App\Services\Admin\AdminAuthorizationService;
 use App\Services\Admin\AuditTrailService;
+use App\Services\VendorRegistrationMailer;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -49,6 +52,7 @@ class VendorRegistrationAdminController extends Controller
         VendorRegistration $registration,
         AdminAuthorizationService $auth,
         AuditTrailService $audit,
+        VendorRegistrationMailer $mailer,
     ) {
         $auth->requireManager($request->user());
         $data = $request->validate([
@@ -192,11 +196,23 @@ class VendorRegistrationAdminController extends Controller
             ];
         });
 
+        $deliveryStatus = $mailer->queue(
+            $vendorUser->email,
+            new VendorRegistrationApprovedMail(
+                $store->store_name,
+                $vendorUser->name,
+                $mailer->portalUrl()
+            ),
+            $approvedRegistration->id,
+            'approval'
+        );
+
         return response()->json([
             'data' => [
                 'registration' => $this->serialize($approvedRegistration),
                 'store' => [...$store->toArray(), 'current_representative' => $store->currentRepresentative()],
                 'user' => $vendorUser,
+                'delivery_status' => $deliveryStatus,
             ],
         ]);
     }
@@ -206,6 +222,7 @@ class VendorRegistrationAdminController extends Controller
         VendorRegistration $registration,
         AdminAuthorizationService $auth,
         AuditTrailService $audit,
+        VendorRegistrationMailer $mailer,
     ) {
         $auth->requireManager($request->user());
         $data = $request->validate([
@@ -219,7 +236,7 @@ class VendorRegistrationAdminController extends Controller
             ]);
         }
 
-        $rejected = DB::transaction(function () use ($request, $registration, $reason, $audit) {
+        [$rejected, $vendorUser] = DB::transaction(function () use ($request, $registration, $reason, $audit) {
             $locked = VendorRegistration::whereKey($registration->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'pending') {
                 throw ValidationException::withMessages([
@@ -243,10 +260,27 @@ class VendorRegistrationAdminController extends Controller
                 'reason' => $reason,
             ]);
 
-            return $locked->fresh(['user:id,name,email,is_active,created_at', 'store:id,store_name,address', 'reviewer:id,name']);
+            return [
+                $locked->fresh(['user:id,name,email,is_active,created_at', 'store:id,store_name,address', 'reviewer:id,name']),
+                $vendorUser,
+            ];
         });
 
-        return response()->json(['data' => $this->serialize($rejected)]);
+        $deliveryStatus = $mailer->queue(
+            $vendorUser->email,
+            new VendorRegistrationRejectedMail(
+                $rejected->store_name,
+                $vendorUser->name,
+                (string) $rejected->rejection_reason,
+                $mailer->portalUrl()
+            ),
+            $rejected->id,
+            'rejection'
+        );
+
+        return response()->json([
+            'data' => $this->serialize($rejected) + ['delivery_status' => $deliveryStatus],
+        ]);
     }
 
     private function serialize(VendorRegistration $registration): array

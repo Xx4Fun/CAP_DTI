@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Vendor;
 
 use App\Http\Controllers\Controller;
+use App\Mail\VendorRegistrationSubmittedMail;
 use App\Models\User;
 use App\Models\VendorRegistration;
 use App\Services\Admin\AuditTrailService;
 use App\Services\CommodityImageStorage;
+use App\Services\VendorRegistrationMailer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -22,7 +24,7 @@ class VendorAuthController extends Controller
     public const TOKEN_NAME = 'vendor-portal-pwa';
     public const REGISTRATION_TOKEN_NAME = 'vendor-registration-pwa';
 
-    public function register(Request $request, CommodityImageStorage $images, AuditTrailService $audit)
+    public function register(Request $request, CommodityImageStorage $images, AuditTrailService $audit, VendorRegistrationMailer $mailer)
     {
         if (! $request->filled('name') && $request->filled('first_name') && $request->filled('last_name')) {
             $request->merge(['name' => preg_replace('/\s+/', ' ', trim($request->input('first_name').' '.$request->input('middle_name').' '.$request->input('last_name').' '.$request->input('suffix')))]);
@@ -121,12 +123,25 @@ class VendorAuthController extends Controller
             throw $exception;
         }
 
+        $deliveryStatus = $mailer->queue(
+            $user->email,
+            new VendorRegistrationSubmittedMail(
+                $registration->store_name,
+                $user->name,
+                $mailer->portalUrl(),
+                false
+            ),
+            $registration->id,
+            'submitted'
+        );
+
         return response()->json([
             'account_state' => 'pending_review',
             'token' => $token->plainTextToken,
             'expires_at' => $expiresAt->toIso8601String(),
             'user' => $user->only(['id', 'name', 'email', 'role']),
             'registration' => $this->formatRegistration($registration),
+            'delivery_status' => $deliveryStatus,
         ], 201);
     }
 
@@ -231,7 +246,7 @@ class VendorAuthController extends Controller
         return response()->json(['data' => $payload]);
     }
 
-    public function resubmitRegistration(Request $request, CommodityImageStorage $images, AuditTrailService $audit)
+    public function resubmitRegistration(Request $request, CommodityImageStorage $images, AuditTrailService $audit, VendorRegistrationMailer $mailer)
     {
         $user = $this->vendorRegistrationUser($request);
         if (! $request->filled('name') && $request->filled('first_name') && $request->filled('last_name')) {
@@ -333,11 +348,24 @@ class VendorAuthController extends Controller
             $this->discardImage($images, $previousImage);
         }
 
+        $deliveryStatus = $mailer->queue(
+            $locked->email,
+            new VendorRegistrationSubmittedMail(
+                $registration->store_name,
+                $locked->name,
+                $mailer->portalUrl(),
+                true
+            ),
+            $registration->id,
+            'resubmitted'
+        );
+
         return response()->json([
             'data' => [
                 'account_state' => 'pending_review',
                 'user' => $locked->only(['id', 'name', 'email', 'role']),
                 'registration' => $this->formatRegistration($registration),
+                'delivery_status' => $deliveryStatus,
             ],
         ]);
     }
