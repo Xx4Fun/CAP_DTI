@@ -109,7 +109,7 @@ describe('MoreView Component', () => {
 
     // DTI Antique card at top
     expect(screen.getByRole('heading', { name: 'DTI Antique Provincial Office', level: 1 })).toBeInTheDocument();
-    expect(screen.getByAltText('DTI Antique Provincial Office Logo')).toHaveAttribute('src', '/branding/dti-logo.svg');
+    expect(screen.getByAltText('DTI Antique Provincial Office Logo')).toHaveAttribute('src', '/branding/dti-logo.png');
     expect(screen.queryByText('San Jose Pilot')).not.toBeInTheDocument();
     expect(screen.queryByText(/San Jose de Buenavista, Antique 5700/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Mon – Fri · 8:00 AM – 5:00 PM/i)).toBeInTheDocument();

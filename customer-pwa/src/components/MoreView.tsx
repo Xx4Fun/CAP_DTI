@@ -287,7 +287,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
         <div className="more-dti-top-header">
           <div className="more-dti-logo-wrap">
             <img
-              src="/branding/dti-logo.svg"
+              src="/branding/dti-logo.png"
               alt="DTI Antique Provincial Office Logo"
               className="more-dti-logo-img"
             />
