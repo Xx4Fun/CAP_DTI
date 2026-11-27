@@ -263,6 +263,134 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     expect(adminApi.previewLegalNotice).toHaveBeenCalledWith(4)
   })
 
+  it('preserves prefilled Position and fallback Addressee when issuing without manual edits', async () => {
+    window.history.replaceState({}, '', '/?module=legal_actions&source_record=14')
+    vi.mocked(adminApi.getMonitoringRecord).mockResolvedValue({
+      id: 14, client_uuid: 'visit-14', status: 'accepted', finalized_at: '2026-08-24T08:00:00Z', received_at: '2026-08-24T08:02:00Z', sync_source: 'online',
+      representative_name: 'Maria', representative_title: 'Store Representative', anomaly_count: 1,
+      officer: { id: 7, name: 'Ana', email: 'ana@dti.gov.ph' },
+      store: { id: 2, store_name: 'Antique Central Market', address: 'San Jose', owner_name: null, vendor_user_id: 5 },
+      items: [{ id: 9, srp_id: 3, recorded_price: 62, baseline_price: 50, reference_status: 'available', reference_value: 50, is_anomaly: true, variance_percent: 24, reference_label: 'SRP', reference_source: 'DTI', reference_effective_date: '2026-01-01', bulletin: { id: 3, commodity_name: 'Rice', unit: 'kg', baseline_price: 50 } }],
+    })
+    const policy = {
+      status: 'LEGAL_POLICY_AVAILABLE' as const, policy_version: 'v', reasons: ['Prices above SRP'], legal_bases: ['RA 7581 (Price Act)'],
+      required_fields: ['recipient_name', 'address', 'reason'], derived: { reason: 'Prices above SRP', legal_bases: ['RA 7581 (Price Act)'] },
+    }
+    const baseDraft = {
+      id: 4, monitoring_record_id: 14, notice_type: 'LOI' as const, status: 'draft' as const, delivery_state: 'not_recorded' as const,
+      source_snapshot: { items: [{ id: 9, commodity_name: 'Rice', observed_price: 62, reference_value: 50 }] },
+      draft_payload: { recipient_name: null, recipient_title: null, recipient_email: 'vendor@market.test', address: 'San Jose', reason: 'Prices above SRP', legal_bases: ['RA 7581 (Price Act)'] },
+      internal_justification: null, intended_delivery_method: 'portal' as const, updated_at: '2026-09-07T00:00:00Z',
+      readiness: { case_reference: true, notice_type_and_basis: true, recipient_and_delivery: false, evidence_and_attachments: true },
+      policy, linked_vendor_user_id: 5, signatory: { name: 'Director', office: 'DTI', has_signature: false },
+    }
+    vi.mocked(adminApi.createLegalNotice).mockResolvedValue(baseDraft)
+    vi.mocked(adminApi.updateLegalNotice).mockImplementation(async (_id, changes) => ({
+      ...baseDraft,
+      draft_payload: {
+        ...baseDraft.draft_payload,
+        recipient_name: (changes.recipient_name as string | null) ?? null,
+        recipient_title: (changes.recipient_title as string | null) ?? null,
+      },
+      readiness: { ...baseDraft.readiness, recipient_and_delivery: !!(changes.recipient_name && changes.address) },
+    }))
+    const user = userEvent.setup()
+    render(<><LegalNoticeManager /><AdminToastHost /></>)
+
+    expect(await screen.findByLabelText('Position')).toHaveValue('Store Representative')
+    expect(screen.getByLabelText('Addressee (registered owner)')).toHaveValue('Maria')
+
+    await user.click(screen.getByRole('button', { name: 'Issue Notice' }))
+
+    expect(adminApi.updateLegalNotice).toHaveBeenCalledWith(4, expect.objectContaining({
+      recipient_name: 'Maria',
+      recipient_title: 'Store Representative',
+      address: 'San Jose',
+    }))
+    expect(screen.getByLabelText('Position')).toHaveValue('Store Representative')
+    expect(screen.queryByText(/Complete "Recipient and delivery method" before issuing/)).not.toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: 'Issue this Letter of Inquiry?' })
+    expect(dialog).toHaveTextContent('Maria · Store Representative · vendor@market.test')
+  })
+
+  it('updates derived reason when cited items change before drafting and tracks created draft if update fails', async () => {
+    window.history.replaceState({}, '', '/?module=legal_actions&source_record=14')
+    vi.mocked(adminApi.getMonitoringRecord).mockResolvedValue({
+      id: 14, client_uuid: 'visit-14', status: 'accepted', finalized_at: '2026-08-24T08:00:00Z', received_at: '2026-08-24T08:02:00Z', sync_source: 'online',
+      representative_name: 'Maria', representative_title: 'Manager', anomaly_count: 2,
+      officer: { id: 7, name: 'Ana', email: 'ana@dti.gov.ph' },
+      store: { id: 2, store_name: 'Antique Central Market', address: 'San Jose', owner_name: 'Owner', vendor_user_id: 5 },
+      items: [
+        { id: 9, srp_id: 3, recorded_price: 62, baseline_price: 50, reference_status: 'available', reference_type: 'standard_srp', reference_value: 50, is_anomaly: true, variance_percent: 24, reference_label: 'SRP', bulletin: { id: 3, commodity_name: 'Rice', unit: 'kg', baseline_price: 50 } },
+        { id: 10, srp_id: 4, recorded_price: 60, previous_price: 40, baseline_price: 70, reference_status: 'available', reference_type: 'previous_price_spike', reference_value: 70, is_anomaly: true, variance_percent: 50, reference_label: 'Previous', bulletin: { id: 4, commodity_name: 'Sugar', unit: 'kg', baseline_price: 70 } },
+      ],
+    })
+    const createdDraft = {
+      id: 4, monitoring_record_id: 14, notice_type: 'LOI' as const, status: 'draft' as const, delivery_state: 'not_recorded' as const,
+      source_snapshot: { items: [{ id: 10, commodity_name: 'Sugar', observed_price: 60, reference_value: 70, finding_basis: 'previous_price_spike' }] },
+      draft_payload: { recipient_name: 'Owner', recipient_title: 'Manager', recipient_email: 'v@test.ph', address: 'San Jose', reason: 'Unreasonable increase over the previous verified price', legal_bases: ['RA 7581 (Price Act)'] },
+      intended_delivery_method: 'portal' as const, updated_at: '2026-09-07T00:00:00Z', readiness: {},
+      policy: { status: 'LEGAL_POLICY_AVAILABLE' as const, policy_version: 'v', derived: { reason: 'Unreasonable increase over the previous verified price', legal_bases: ['RA 7581 (Price Act)'] } },
+    }
+    vi.mocked(adminApi.createLegalNotice).mockResolvedValue(createdDraft)
+    vi.mocked(adminApi.updateLegalNotice)
+      .mockRejectedValueOnce({ response: { status: 422, data: { message: 'Temporary save validation error.' } } })
+      .mockResolvedValueOnce({ ...createdDraft, draft_payload: { ...createdDraft.draft_payload, recipient_title: 'Proprietor' } })
+    const user = userEvent.setup()
+    render(<LegalNoticeManager />)
+
+    await screen.findByText('Rice')
+    await user.click(screen.getByRole('checkbox', { name: /Rice/ }))
+    await user.click(screen.getByRole('checkbox', { name: /Sugar/ }))
+
+    expect(screen.getByRole('group', { name: 'Reason for issuance' })).toHaveTextContent('Unreasonable increase over the previous verified price')
+
+    const titleInput = screen.getByLabelText('Position')
+    await user.clear(titleInput)
+    await user.type(titleInput, 'Proprietor')
+    await user.click(screen.getAllByRole('button', { name: 'Prepare LOI' })[0])
+
+    expect(adminApi.updateLegalNotice).toHaveBeenCalledWith(4, expect.objectContaining({
+      reason: 'Unreasonable increase over the previous verified price',
+      recipient_title: 'Proprietor',
+    }))
+    expect((await screen.findAllByText('Temporary save validation error.')).length).toBeGreaterThan(0)
+    expect(screen.getByLabelText('Position')).toHaveValue('Proprietor')
+    expect(screen.queryByRole('button', { name: 'Prepare LOI' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save Progress' }))
+    expect(adminApi.createLegalNotice).toHaveBeenCalledTimes(1)
+    expect(adminApi.updateLegalNotice).toHaveBeenCalledTimes(2)
+  })
+
+  it('confirmLinkedVendor syncs recipient name and email without leaving dirty state', async () => {
+    const draft = {
+      id: 3, monitoring_record_id: 14, notice_type: 'LOI' as const, status: 'draft' as const, delivery_state: 'not_recorded' as const,
+      source_snapshot: { items: [{ id: 9, commodity_name: 'Rice', observed_price: 62, reference_value: 50 }] },
+      draft_payload: { recipient_name: 'Old Owner', recipient_title: 'Owner', recipient_email: 'old@store.test', address: 'San Jose', reason: 'Prices above SRP', legal_bases: ['RA 7581 (Price Act)'] },
+      intended_delivery_method: 'portal' as const, updated_at: '2026-09-07T00:00:00Z',
+      readiness: { case_reference: true, notice_type_and_basis: true, recipient_and_delivery: true, evidence_and_attachments: true },
+      policy: { status: 'LEGAL_POLICY_AVAILABLE' as const, policy_version: 'v', derived: { reason: 'Prices above SRP', legal_bases: ['RA 7581 (Price Act)'] } },
+      recipient_review_required: true, linked_vendor_user_id: 5, registered_owner_name: 'New Owner',
+    }
+    window.history.replaceState({}, '', '/?module=legal_actions&source_notice=3')
+    vi.mocked(adminApi.getLegalNotice).mockResolvedValue(draft)
+    vi.mocked(adminApi.updateLegalNotice).mockResolvedValue({
+      ...draft,
+      recipient_review_required: false,
+      draft_payload: { ...draft.draft_payload, recipient_name: 'New Owner', recipient_email: 'new@store.test' },
+    })
+    const user = userEvent.setup()
+    render(<LegalNoticeManager />)
+
+    await user.click(await screen.findByRole('button', { name: 'Confirm recipient' }))
+    expect(screen.getByLabelText('Addressee (registered owner)')).toHaveValue('New Owner')
+    expect(screen.getByLabelText('Email address')).toHaveValue('new@store.test')
+
+    await user.click(screen.getByRole('button', { name: /Needs Review/ }))
+    expect(screen.queryByRole('dialog', { name: 'Discard unsaved changes?' })).not.toBeInTheDocument()
+  })
+
   it('renders only API-backed emergency records and exposes no simulated SCO action', async () => {
     vi.mocked(adminApi.getSrp).mockResolvedValue({
       records: [{ id: 1, commodity_key: 'rice', commodity_name: 'Regular Milled Rice', unit: 'kg', baseline_price: 50, effective_date: '2026-01-01', source_reference: 'DTI' }],

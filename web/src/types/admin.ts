@@ -180,7 +180,7 @@ export interface MonitoringRecordRecord {
   anomaly_count: number
   unavailable_reference_count?: number
   officer: { id: number; name: string; email: string }
-  store: { id: number; store_name: string; address: string; dti_sec_number?: string | null }
+  store: { id: number; store_name: string; address: string; dti_sec_number?: string | null; owner_name?: string | null; vendor_user_id?: number | null }
   items: MonitoringRecordItem[]
   /** Flagged products with an available reference that DTI has not decided yet. */
   undecided_item_ids?: number[]
@@ -372,7 +372,7 @@ export interface FieldVerificationRequestRecord {
   claimed_at?: string | null
   completed_at?: string | null
   cancelled_at?: string | null
-  store: { id: number; store_name: string; address: string; dti_sec_number?: string | null }
+  store: { id: number; store_name: string; address: string; dti_sec_number?: string | null; owner_name?: string | null; vendor_user_id?: number | null }
   report?: { id: number; report_reference: string; status: string } | null
   claimant?: { id: number; name: string; email: string } | null
   monitoring_record?: { id: number } | null

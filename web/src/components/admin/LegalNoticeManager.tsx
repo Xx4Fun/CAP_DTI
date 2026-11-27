@@ -55,8 +55,10 @@ const CLOSE_OUTCOMES: Record<CloseOutcome, { label: string; decision: ItemDecisi
   partially_confirmed: { label: 'Partly confirmed (decide each product)', decision: null },
 }
 
-/** Printed addressee field length (LegalNoticeController::FORM_LIMITS). */
+/** Printed form field lengths (LegalNoticeController::FORM_LIMITS). */
 const RECIPIENT_NAME_LIMIT = 70
+const RECIPIENT_TITLE_LIMIT = 40
+const ADDRESS_LIMIT = 140
 const POLICY_OFF = 'Issuing is turned off until an approved legal policy is configured for this notice type.'
 
 const eligibleItems = (value: MonitoringRecordRecord) => value.items.filter((item) => item.is_anomaly
@@ -180,7 +182,7 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
     const items = eligibleItems(value).filter((item) => initialIds.includes(item.id))
     const bases = [...new Set(items.map(basisOf))]
     const finding = bases.length === 1 && bases[0] ? DEFAULT_FINDINGS[bases[0]] : null
-    const ownerName = (value.store as { owner_name?: string | null }).owner_name || value.representative_name || ''
+    const ownerName = value.store.owner_name || value.representative_name || ''
     const autoType = value.protocol_mode === 'emergency' && bases.length === 1 && bases[0] === 'emergency_ceiling' ? 'SCO' : 'LOI'
     setNoticeType(autoType)
     const initialForm = {
@@ -305,17 +307,35 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
   const createDraft = async (): Promise<LegalNoticeRecord | null> => {
     if (!record || !selectedIds.length) return null
     const hadEdits = JSON.stringify(form) !== savedForm
-    const pendingForm = form
+    const pendingForm = { ...form, reason: derived?.reason || form.reason }
     setBusy(true); setError('')
+    let created: LegalNoticeRecord | null = null
     try {
-      let created = await adminApi.createLegalNotice({ monitoring_record_id: record.id, notice_type: noticeType, item_ids: selectedIds })
-      if (hadEdits && adminApi.updateLegalNotice) {
-        created = await adminApi.updateLegalNotice(created.id, { ...pendingForm, reason: pendingForm.reason || created.draft_payload.reason || null })
+      created = await adminApi.createLegalNotice({ monitoring_record_id: record.id, notice_type: noticeType, item_ids: selectedIds })
+      const serverForm = formFrom(created)
+      const needsSync = hadEdits
+        || (!!pendingForm.recipient_name && pendingForm.recipient_name !== serverForm.recipient_name)
+        || (!!pendingForm.recipient_title && pendingForm.recipient_title !== serverForm.recipient_title)
+        || (!!pendingForm.address && pendingForm.address !== serverForm.address)
+        || (!!pendingForm.reason && pendingForm.reason !== serverForm.reason)
+        || (!!pendingForm.internal_justification && pendingForm.internal_justification !== serverForm.internal_justification)
+        || JSON.stringify(pendingForm.legal_bases) !== JSON.stringify(serverForm.legal_bases)
+      if (needsSync && adminApi.updateLegalNotice) {
+        const updated = await adminApi.updateLegalNotice(created.id, { ...pendingForm, reason: pendingForm.reason || created.draft_payload.reason || null })
+        if (updated) created = updated
       }
       openNotice(created); refreshLists(); toast.success('Notice prepared. Fill in the recipient and reason, then issue.')
       return created
     }
     catch (reason) {
+      if (created) {
+        // Draft was created on the server; track it so retries use PATCH and keep user edits.
+        setNotice(created)
+        setSavedForm(JSON.stringify(formFrom(created)))
+        refreshLists()
+        setError(messageOf(reason, 'The draft was started, but some changes could not be saved.'))
+        return null
+      }
       // 409: this visit already has an open notice. Open it instead of stopping at an error.
       const response = (reason as { response?: { status?: number; data?: { existing_notice_id?: number } } }).response
       const existingId = response?.status === 409 ? response.data?.existing_notice_id : undefined
@@ -355,13 +375,17 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
   const derived = notice
     ? (notice.status === 'draft' ? notice.policy?.derived ?? null : null)
     : (selectedBases.length === 1 && selectedBases[0] ? DEFAULT_FINDINGS[selectedBases[0]] ?? null : null)
+  useEffect(() => {
+    if (notice || !derived) return
+    setForm((current) => current.reason === derived.reason ? current : { ...current, reason: derived.reason })
+  }, [notice, derived])
   const reasonCorrected = !!derived && !!notice && (notice.draft_payload.reason || '') !== derived.reason
   const suggestedBases = !!derived && derived.legal_bases.length === form.legal_bases.length && derived.legal_bases.every((basis) => form.legal_bases.includes(basis))
   const basisGroups = notice ? notice.policy?.basis_groups : DEFAULT_BASIS_GROUPS
   const availableReasons = notice ? (notice.policy?.reasons ?? []) : DEFAULT_REASONS
   const availableLegalBases = notice ? (notice.policy?.legal_bases ?? []) : DEFAULT_LEGAL_BASES
   const cited = notice ? (notice.source_snapshot.items ?? []) : eligible.filter((item) => selectedIds.includes(item.id))
-  const registeredOwner = notice ? notice.registered_owner_name : (record?.store as { owner_name?: string | null } | undefined)?.owner_name
+  const registeredOwner = notice ? notice.registered_owner_name : record?.store.owner_name
   const basisOption = (basis: string) => <label key={basis}><input type="checkbox" checked={form.legal_bases.includes(basis)} onChange={(event) => edit({ legal_bases: event.target.checked ? [...form.legal_bases, basis] : form.legal_bases.filter((value) => value !== basis) })}/>{basis}{derived?.legal_bases.includes(basis) && <em className="legal-derived-tag">Suggested from evidence</em>}</label>
 
   // Server readiness reflects the last save; while in preparation, re-evaluate the form-driven items live with the
@@ -419,7 +443,7 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
       body: <>
         <dl className="legal-confirm-summary">
           <div><dt>Establishment</dt><dd>{current.store?.store_name || current.source_snapshot.store?.store_name || 'Not recorded'}</dd></div>
-          <div><dt>Recipient</dt><dd>{[current.draft_payload.recipient_name, current.draft_payload.recipient_email].filter(Boolean).join(' · ') || 'Not recorded'}</dd></div>
+          <div><dt>Recipient</dt><dd>{[current.draft_payload.recipient_name, current.draft_payload.recipient_title, current.draft_payload.recipient_email].filter(Boolean).join(' · ') || 'Not recorded'}</dd></div>
           <div><dt>Delivery</dt><dd>{method}</dd></div>
           <div><dt>Signature</dt><dd>{signed ? `e-signature of ${current.signatory?.name ?? 'the signatory'}` : 'Printed name only, signed by hand'}</dd></div>
         </dl>
@@ -486,7 +510,14 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
     setBusy(true); setError('')
     try {
       const updated = await adminApi.updateLegalNotice(notice.id, { confirm_recipient: true })
-      setNotice(updated); setForm((current) => ({ ...current, recipient_email: updated.draft_payload.recipient_email || '' }))
+      setNotice(updated)
+      const nextForm = {
+        ...form,
+        recipient_name: updated.draft_payload.recipient_name || form.recipient_name,
+        recipient_email: updated.draft_payload.recipient_email || '',
+      }
+      setForm(nextForm)
+      setSavedForm(JSON.stringify(nextForm))
       toast.success('Recipient confirmed against the store record.')
     }
     catch (reason) { setError(messageOf(reason, 'The recipient could not be confirmed.')) }
@@ -762,7 +793,7 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
             <div className="legal-input-grid">
               {derived ? <div className="legal-derived" role="group" aria-label="Reason for issuance">
                 <span>Reason for issuance</span>
-                <strong>{form.reason || derived.reason}<em className="legal-derived-tag">Determined from evidence</em></strong>
+                <strong>{derived.reason}<em className="legal-derived-tag">Determined from evidence</em></strong>
                 <small className="legal-field-hint">{`${cited.length === 1 ? 'The cited product was' : `All ${cited.length} cited products were`} compared against the ${cited[0]?.reference_type === 'emergency_ceiling' ? 'price ceiling' : 'SRP'}; see Evidence below. A notice cannot state a different reason.`}</small>
                 {reasonCorrected && <small className="legal-unsaved">Corrected from the saved reason; save to record it.</small>}
               </div>
@@ -780,20 +811,22 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
 
           <Section id="legal-section-3" number="3" title="Recipient & Delivery" subtitle="Addressed to the establishment's registered owner and delivered through the vendor portal.">
             {notice?.recipient_review_required && <div className="legal-policy-lock" role="status"><strong>Store record changed · review recipient</strong><span>The store's vendor account or registered owner changed after this draft was prepared. Check the recipient details below, then confirm.</span><button type="button" className="admin-button secondary" disabled={busy} onClick={() => void confirmLinkedVendor()}>Confirm recipient</button></div>}
-            {notice && !notice.linked_vendor_user_id && <div className="legal-policy-lock" role="status"><strong>No vendor account linked</strong><span>Notices are delivered through the vendor portal only. Invite a vendor account for this establishment before issuing.</span>{onNavigate && <button type="button" className="admin-button secondary" onClick={() => onNavigate('establishments_access')}>Open User Management</button>}</div>}
+            {((notice && !notice.linked_vendor_user_id) || (!notice && record?.store.vendor_user_id === null)) && <div className="legal-policy-lock" role="status"><strong>No vendor account linked</strong><span>Notices are delivered through the vendor portal only. Invite a vendor account for this establishment before issuing.</span>{onNavigate && <button type="button" className="admin-button secondary" onClick={() => onNavigate('establishments_access')}>Open User Management</button>}</div>}
             <div className="legal-input-grid">
               <label>Addressee (registered owner)<input value={form.recipient_name} aria-describedby="legal-owner-hint" onChange={(e) => edit({ recipient_name: e.target.value })}/></label>
               {form.recipient_name.length > RECIPIENT_NAME_LIMIT && <div className="legal-policy-lock legal-span-2" role="status"><strong>Too long for the printed form</strong><span>{`The printed addressee holds ${RECIPIENT_NAME_LIMIT} characters; this is ${form.recipient_name.length}. Enter the form representation of the registered name. The full registered name stays on record.`}</span></div>}
               <small id="legal-owner-hint" className="legal-field-hint legal-span-2">{registeredOwner ? `Registered owner on record: ${registeredOwner}. Edit only to fit or correct the printed form.` : 'The store record has no registered owner. Enter the addressee from the official registration.'}</small>
-              <label>Position<input value={form.recipient_title} onChange={(e) => edit({ recipient_title: e.target.value })}/></label>
-              <label>Email address<input type="email" value={form.recipient_email} readOnly aria-describedby="legal-email-hint"/></label>
+              <label>Position<input maxLength={RECIPIENT_TITLE_LIMIT} value={form.recipient_title} onChange={(e) => edit({ recipient_title: e.target.value })}/></label>
+              {form.recipient_title.length > RECIPIENT_TITLE_LIMIT && <div className="legal-policy-lock legal-span-2" role="status"><strong>Position too long for the printed form</strong><span>{`The printed position holds ${RECIPIENT_TITLE_LIMIT} characters; this is ${form.recipient_title.length}.`}</span></div>}
+              <label>Email address<input type="email" value={form.recipient_email} readOnly placeholder={!notice ? 'Loaded from linked vendor when prepared' : undefined} aria-describedby="legal-email-hint"/></label>
               <small id="legal-email-hint" className="legal-field-hint legal-span-2">The linked vendor account's email is printed on the notice.</small>
               <div className="legal-derived">
                 <span>Delivery method</span>
                 <strong>{DELIVERY_METHODS.portal.label}</strong>
                 <small className="legal-field-hint">{DELIVERY_METHODS.portal.help}</small>
               </div>
-              <label className="legal-span-2">Establishment address<input value={form.address} onChange={(e) => edit({ address: e.target.value })}/></label>
+              <label className="legal-span-2">Establishment address<input maxLength={ADDRESS_LIMIT} value={form.address} onChange={(e) => edit({ address: e.target.value })}/></label>
+              {form.address.length > ADDRESS_LIMIT && <div className="legal-policy-lock legal-span-2" role="status"><strong>Address too long for the printed form</strong><span>{`The printed address holds ${ADDRESS_LIMIT} characters; this is ${form.address.length}.`}</span></div>}
             </div>
           </Section>
 
@@ -815,7 +848,7 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
           <div className="legal-panel-meta"><span>Assigned evaluator</span><strong>{notice?.preparer?.name || record?.officer.name || 'Not assigned'}</strong>{notice && <><span>Last saved</span><strong>{new Date(notice.updated_at).toLocaleString()}</strong></>}{saved && !dirty && <em><Check size={14}/>All changes saved</em>}</div>
           <button type="button" className="admin-button secondary" disabled={busy || (!notice && (!record || !selectedIds.length || mixedBases))} onClick={() => void save()}><Save size={17}/>Save Progress</button>
           <button type="button" className="admin-button secondary" disabled={busy || (!notice && (!record || !selectedIds.length || mixedBases))} onClick={() => void showPreview()}><Eye size={17}/>Open Official Preview</button>
-          {(!notice || notice.status === 'draft') && <div className="legal-signature-choice"><span>Signatory</span><strong>{notice?.signatory?.name || 'Not set in Settings'}</strong>{notice?.signatory?.has_signature ? <label><input type="checkbox" checked={applySignature} onChange={(event) => setApplySignature(event.target.checked)}/>Apply this official&apos;s e-signature</label> : <small>No e-signature uploaded; the printed copy is signed by hand.</small>}</div>}
+          {(!notice || notice.status === 'draft') && <div className="legal-signature-choice"><span>Signatory</span><strong>{notice ? (notice.signatory?.name || 'Not set in Settings') : 'Loaded after draft is prepared'}</strong>{!notice ? <small>Signatory and e-signature options appear once preparation is saved.</small> : notice.signatory?.has_signature ? <label><input type="checkbox" checked={applySignature} onChange={(event) => setApplySignature(event.target.checked)}/>Apply this official&apos;s e-signature</label> : <small>No e-signature uploaded; the printed copy is signed by hand.</small>}</div>}
           {error && view === 'prepare' && <p className="legal-panel-error" aria-live="polite">{error}</p>}
           <button type="button" className="admin-button primary" disabled={(!notice && (!record || !selectedIds.length || mixedBases)) || policyOff || busy} onClick={() => void requestIssue()}><Send size={17}/>Issue Notice</button>
           <p className="legal-issue-hint">{issueHint}</p>
