@@ -35,6 +35,8 @@ class LegalActionsWorkflowTest extends TestCase
         $this->assertSame('Registered Owner', $notice->draft_payload['recipient_name']);
         $this->assertSame('Registered Owner', $notice->draft_payload['registered_owner_name']);
         $this->assertSame('Vendor Representative', $notice->source_snapshot['representative_name']);
+        $this->assertSame('Manager', $notice->source_snapshot['representative_title']);
+        $this->assertSame('Manager', $notice->draft_payload['recipient_title']);
         $this->assertSame($vendor->email, $notice->draft_payload['recipient_email']);
         $this->assertDatabaseHas('audit_events', ['action' => 'legal.draft_created', 'subject_id' => $notice->id]);
 

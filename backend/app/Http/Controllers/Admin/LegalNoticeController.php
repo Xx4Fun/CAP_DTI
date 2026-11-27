@@ -116,7 +116,7 @@ class LegalNoticeController extends Controller
             'notice_type' => $type, 'prepared_by' => $request->user()->id, 'status' => 'draft', 'source_snapshot' => $snapshot,
             // The addressee is the registered owner (owner decision D4). linked_vendor_user_id and registered_owner_name record what the
             // store held when drafted; issue() refuses if either changed unreviewed.
-            'draft_payload' => ['recipient_name' => $owner, 'recipient_title' => null, 'recipient_email' => $record->store->vendor?->email, 'address' => $record->store->address, 'reason' => $derived['reason'] ?? null, 'legal_bases' => $derived['legal_bases'] ?? [], 'linked_vendor_user_id' => $record->store->vendor_user_id, 'registered_owner_name' => $owner],
+            'draft_payload' => ['recipient_name' => $owner, 'recipient_title' => $record->representative_title, 'recipient_email' => $record->store->vendor?->email, 'address' => $record->store->address, 'reason' => $derived['reason'] ?? null, 'legal_bases' => $derived['legal_bases'] ?? [], 'linked_vendor_user_id' => $record->store->vendor_user_id, 'registered_owner_name' => $owner],
             'intended_delivery_method' => 'portal',
             'delivery_state' => 'not_recorded',
         ]);

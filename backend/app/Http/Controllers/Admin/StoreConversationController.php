@@ -23,16 +23,18 @@ class StoreConversationController extends Controller
 
         // Linked stores, plus unlinked stores that still have a history to review.
         $query = Store::query()
+            ->select(['stores.id', 'stores.store_name', 'stores.address', 'stores.vendor_user_id', 'stores.image_path'])
             ->where(fn ($q) => $q->whereNotNull('vendor_user_id')->orWhereHas('messages')->orWhereHas('legalNotices', fn ($n) => $n->whereNotNull('issued_at')))
             ->with('vendor:id,name,email,is_active')
             ->withCount(['messages as unread_count' => fn ($m) => $m->where('sender_side', 'vendor')->whereNull('read_at')])
             ->withCount(['legalNotices as open_notice_count' => fn ($n) => $n->whereIn('status', ['issued', 'response_received'])])
             ->addSelect(['last_message_id' => StoreMessage::select('id')->whereColumn('store_id', 'stores.id')->latest('id')->limit(1)])
-            ->orderByRaw('CASE WHEN last_message_id IS NULL THEN 1 ELSE 0 END, last_message_id DESC')->orderBy('store_name');
+            ->orderByRaw('last_message_id DESC NULLS LAST')->orderBy('store_name');
         if ($search = trim($filters['search'] ?? '')) {
-            $query->where(fn ($q) => $q->where('store_name', 'like', "%$search%")->orWhere('owner_name', 'like', "%$search%"));
+            $term = '%'.mb_strtolower($search).'%';
+            $query->where(fn ($q) => $q->whereRaw('LOWER(stores.store_name) LIKE ?', [$term])->orWhereRaw("LOWER(COALESCE(stores.owner_name, '')) LIKE ?", [$term]));
         }
-        $page = $query->paginate(30, ['stores.id', 'stores.store_name', 'stores.address', 'stores.vendor_user_id', 'stores.image_path']);
+        $page = $query->paginate(30);
         $last = StoreMessage::whereIn('id', $page->getCollection()->pluck('last_message_id')->filter())->get()->keyBy('store_id');
 
         $page->setCollection($page->getCollection()->map(fn (Store $store) => [

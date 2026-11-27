@@ -9,6 +9,7 @@ use App\Models\StoreMessage;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -212,6 +213,32 @@ class StoreCommunicationsTest extends TestCase
         // The vendor receives the placeholder, never the removed text.
         $this->asVendor($this->vendor)->getJson("/api/vendor/conversations/{$this->store->id}")
             ->assertJsonPath('data.messages.0.body', null)->assertJsonPath('data.messages.0.deleted_at', fn ($value) => $value !== null);
+    }
+
+    public function test_conversations_list_orders_active_threads_first_and_avoids_alias_expressions(): void
+    {
+        $vendorAlpha = User::create(['name' => 'Alpha Vendor', 'email' => 'alpha@vendor.test', 'password' => 'password', 'role' => 'vendor']);
+        $vendorBeta = User::create(['name' => 'Beta Vendor', 'email' => 'beta@vendor.test', 'password' => 'password', 'role' => 'vendor']);
+        $alpha = Store::create(['store_name' => 'Alpha Store', 'owner_name' => 'Maria Clara', 'address' => 'San Jose', 'latitude' => 10, 'longitude' => 121, 'vendor_user_id' => $vendorAlpha->id]);
+        $beta = Store::create(['store_name' => 'Beta Store', 'address' => 'San Jose', 'latitude' => 10, 'longitude' => 121, 'vendor_user_id' => $vendorBeta->id]);
+
+        StoreMessage::create(['store_id' => $this->store->id, 'vendor_user_id' => $this->vendor->id, 'sender_id' => $this->admin->id, 'sender_side' => 'dti', 'body' => 'First']);
+        StoreMessage::create(['store_id' => $beta->id, 'vendor_user_id' => $vendorBeta->id, 'sender_id' => $this->admin->id, 'sender_side' => 'dti', 'body' => 'Newest']);
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+
+        $ids = $this->asAdmin()->getJson('/api/admin/conversations')->assertOk()->json('data.data.*.id');
+        $queries = collect(DB::getQueryLog())->pluck('query')->implode("\n");
+        DB::disableQueryLog();
+
+        // Active threads newest-first (Beta, then Linked Store), followed by unmessaged stores alphabetically (Alpha).
+        $this->assertSame([$beta->id, $this->store->id, $alpha->id], $ids);
+        $this->assertStringContainsStringIgnoringCase('last_message_id DESC NULLS LAST', $queries);
+        $this->assertDoesNotMatchRegularExpression('/CASE\s+WHEN\s+last_message_id/i', $queries);
+
+        $this->asAdmin()->getJson('/api/admin/conversations?search=maria')->assertOk()
+            ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $alpha->id);
     }
 
     private function asAdmin(): static
