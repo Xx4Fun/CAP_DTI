@@ -126,7 +126,7 @@ export const adminApi = {
       update_store_details?: boolean
       update_existing_store?: boolean
     },
-  ): Promise<{ registration: VendorRegistrationRecord; store: StoreRecord }> {
+  ): Promise<{ registration: VendorRegistrationRecord; store: StoreRecord; delivery_status?: 'queued' | 'unavailable' }> {
     const body = {
       mode: payload.mode,
       existing_store_id: payload.existing_store_id ?? payload.store_id,
@@ -135,12 +135,17 @@ export const adminApi = {
     const response = await api.post(`/admin/vendor-registrations/${id}/approve`, body)
     clearResponseCache()
     const responseData = response.data?.data ?? response.data
+    const deliveryStatus = responseData?.delivery_status ?? response.data?.delivery_status
     return {
       registration: responseData?.registration ?? responseData,
       store: responseData?.store ?? response.data?.store,
+      ...(deliveryStatus ? { delivery_status: deliveryStatus } : {}),
     }
   },
-  async rejectVendorRegistration(id: number, reason: string): Promise<VendorRegistrationRecord> {
+  async rejectVendorRegistration(
+    id: number,
+    reason: string,
+  ): Promise<VendorRegistrationRecord & { delivery_status?: 'queued' | 'unavailable' }> {
     return data(await api.post(`/admin/vendor-registrations/${id}/reject`, { reason }))
   },
   async unlinkStoreVendor(storeId: number): Promise<StoreRecord> {

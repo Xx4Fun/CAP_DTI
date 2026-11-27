@@ -893,6 +893,12 @@ function PendingVendorRegistrations({
   )
 }
 
+function emailDeliverySuffix(deliveryStatus?: 'queued' | 'unavailable'): string {
+  if (deliveryStatus === 'queued') return ' Notification email queued.'
+  if (deliveryStatus === 'unavailable') return ' Email could not be queued; the vendor can still sign in to view status.'
+  return ''
+}
+
 function VendorRegistrationReviewModal({
   registration,
   onClose,
@@ -914,7 +920,7 @@ function VendorRegistrationReviewModal({
         mode: 'create_new',
       })
       const storeName = result?.store?.store_name ?? registration.store_name
-      adminToast.success(`${storeName} approved and vendor account activated.`, {
+      adminToast.success(`${storeName} approved and vendor account activated.${emailDeliverySuffix(result?.delivery_status)}`, {
         id: `vendor-registration-approved-${registration.id}`,
       })
       await onReviewed()
@@ -934,8 +940,8 @@ function VendorRegistrationReviewModal({
     setSubmittingAction('reject')
     setError('')
     try {
-      await adminApi.rejectVendorRegistration(registration.id, trimmed)
-      adminToast.success(`Registration for ${registration.store_name} was returned with feedback.`, {
+      const rejected = await adminApi.rejectVendorRegistration(registration.id, trimmed)
+      adminToast.success(`Registration for ${registration.store_name} was returned with feedback.${emailDeliverySuffix(rejected?.delivery_status)}`, {
         id: `vendor-registration-rejected-${registration.id}`,
       })
       await onReviewed()

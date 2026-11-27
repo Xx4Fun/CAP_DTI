@@ -216,6 +216,50 @@ describe('User Management', () => {
     await waitFor(() => expect(adminApi.getVendorRegistrations).toHaveBeenCalledWith('rejected'))
   })
 
+  it('reports queued and unavailable email delivery status in registration review toasts', async () => {
+    vi.mocked(adminApi.approveVendorRegistration).mockResolvedValue({
+      registration: pendingRegistration({ status: 'approved' }),
+      store: store({ id: 55, store_name: 'San Jose Fresh Mart', vendor_user_id: 41 }),
+      delivery_status: 'queued',
+    })
+    const user = userEvent.setup()
+    render(
+      <>
+        <UserManagementPanel />
+        <AdminToastHost />
+      </>,
+    )
+
+    await user.click(screen.getByRole('button', { name: /Pending approvals/i }))
+    const queue = await screen.findByRole('region', { name: 'Pending vendor registrations' })
+    await user.click(within(queue).getByRole('button', { name: 'Review registration for San Jose Fresh Mart' }))
+
+    const modal = await screen.findByRole('dialog', { name: 'Review vendor registration' })
+    await user.click(within(modal).getByRole('button', { name: /Approve & activate account/i }))
+
+    expect(
+      await screen.findByText('San Jose Fresh Mart approved and vendor account activated. Notification email queued.'),
+    ).toBeInTheDocument()
+
+    vi.mocked(adminApi.rejectVendorRegistration).mockResolvedValue(
+      Object.assign(
+        pendingRegistration({ status: 'rejected', review_reason: 'Need clearer photo.' }),
+        { delivery_status: 'unavailable' as const },
+      ),
+    )
+
+    await user.click(within(queue).getByRole('button', { name: 'Review registration for San Jose Fresh Mart' }))
+    const modal2 = await screen.findByRole('dialog', { name: 'Review vendor registration' })
+    await user.type(within(modal2).getByLabelText(/Reason for returning registration/i), 'Need clearer photo.')
+    await user.click(within(modal2).getByRole('button', { name: /Return for correction/i }))
+
+    expect(
+      await screen.findByText(
+        'Registration for San Jose Fresh Mart was returned with feedback. Email could not be queued; the vendor can still sign in to view status.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('unlinks a vendor establishment after confirmation', async () => {
     vi.mocked(adminApi.unlinkStoreVendor).mockResolvedValue(store({ id: 4, store_name: 'Antique Market' }))
     const user = userEvent.setup()
