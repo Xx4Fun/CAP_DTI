@@ -8,6 +8,7 @@ use App\Http\Controllers\Admin\AuditEventController;
 use App\Http\Controllers\Admin\EmergencyAdminController;
 use App\Http\Controllers\Admin\LegalNoticeController as AdminLegalNoticeController;
 use App\Http\Controllers\Admin\MonitoringRecordController;
+use App\Http\Controllers\Admin\MonitoringExcelImportController;
 use App\Http\Controllers\Admin\ReportReviewController;
 use App\Http\Controllers\Admin\SrpAdminController;
 use App\Http\Controllers\Admin\SrpManagementController;
@@ -125,6 +126,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/users', [UserManagementController::class, 'index']);
         Route::get('/monitoring-records', [MonitoringRecordController::class, 'index']);
         Route::get('/monitoring-records-matrix', [MonitoringRecordController::class, 'matrix']);
+        Route::get('/monitoring-records-import/catalog', [MonitoringExcelImportController::class, 'catalog']);
+        Route::post('/monitoring-records-import', [MonitoringExcelImportController::class, 'import']);
         Route::get('/monitoring-records/{monitoringRecord}', [MonitoringRecordController::class, 'show']);
         Route::get('/monitoring-records/{monitoringRecord}/signatures/{kind}', [MonitoringRecordController::class, 'signature']);
         Route::post('/monitoring-records/{monitoringRecord}/no-action', [MonitoringRecordController::class, 'noAction']);
@@ -168,11 +171,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/analytics/stores/{store}', [TemporalAnalyticsController::class, 'show']);
         Route::get('/gis/monitoring', [GisMonitoringController::class, 'show']);
         Route::get('/anomalies', [AnomalyDetectionController::class, 'index']);
-        Route::post('/anomalies/scan', [AnomalyDetectionController::class, 'scan']);
         Route::get('/anomalies/{anomalySignal}', [AnomalyDetectionController::class, 'show']);
-        Route::post('/anomalies/{anomalySignal}/triage', [AnomalyDetectionController::class, 'triage']);
-        Route::post('/anomalies/{anomalySignal}/dispatch-verification', [AnomalyDetectionController::class, 'dispatchVerification']);
-        Route::post('/anomalies/{anomalySignal}/escalate-legal', [AnomalyDetectionController::class, 'escalateLegal']);
         Route::get('/emergencies', [EmergencyAdminController::class, 'index']);
         Route::post('/emergencies', [EmergencyAdminController::class, 'store']);
         Route::get('/emergencies/{emergency}', [EmergencyAdminController::class, 'show']);

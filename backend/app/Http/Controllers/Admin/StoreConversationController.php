@@ -28,15 +28,15 @@ class StoreConversationController extends Controller
             ->withCount(['messages as unread_count' => fn ($m) => $m->where('sender_side', 'vendor')->whereNull('read_at')])
             ->withCount(['legalNotices as open_notice_count' => fn ($n) => $n->whereIn('status', ['issued', 'response_received'])])
             ->addSelect(['last_message_id' => StoreMessage::select('id')->whereColumn('store_id', 'stores.id')->latest('id')->limit(1)])
-            ->orderByDesc('last_message_id')->orderBy('store_name');
+            ->orderByRaw('CASE WHEN last_message_id IS NULL THEN 1 ELSE 0 END, last_message_id DESC')->orderBy('store_name');
         if ($search = trim($filters['search'] ?? '')) {
             $query->where(fn ($q) => $q->where('store_name', 'like', "%$search%")->orWhere('owner_name', 'like', "%$search%"));
         }
-        $page = $query->paginate(30, ['stores.id', 'stores.store_name', 'stores.address', 'stores.vendor_user_id']);
+        $page = $query->paginate(30, ['stores.id', 'stores.store_name', 'stores.address', 'stores.vendor_user_id', 'stores.image_path']);
         $last = StoreMessage::whereIn('id', $page->getCollection()->pluck('last_message_id')->filter())->get()->keyBy('store_id');
 
         $page->setCollection($page->getCollection()->map(fn (Store $store) => [
-            'id' => $store->id, 'store_name' => $store->store_name, 'address' => $store->address,
+            'id' => $store->id, 'store_name' => $store->store_name, 'address' => $store->address, 'image_path' => $store->image_path,
             'linked' => (bool) $store->vendor_user_id, 'vendor' => $store->vendor?->only(['id', 'name', 'email', 'is_active']),
             'unread_count' => (int) $store->unread_count, 'open_notice_count' => (int) $store->open_notice_count,
             'last_message' => ($message = $last->get($store->id)) ? [
@@ -57,13 +57,13 @@ class StoreConversationController extends Controller
         $store->load('vendor:id,name,email,is_active');
 
         return response()->json(['data' => [
-            'store' => ['id' => $store->id, 'store_name' => $store->store_name, 'address' => $store->address, 'linked' => (bool) $store->vendor_user_id, 'vendor' => $store->vendor?->only(['id', 'name', 'email', 'is_active'])],
+            'store' => ['id' => $store->id, 'store_name' => $store->store_name, 'address' => $store->address, 'image_path' => $store->image_path, 'linked' => (bool) $store->vendor_user_id, 'vendor' => $store->vendor?->only(['id', 'name', 'email', 'is_active'])],
             'messages' => $messages->map(fn (StoreMessage $m) => $this->threadRow($m, $request) + ['vendor_name' => $m->vendor?->name])->values(),
             'has_more' => $hasMore,
             // Everything except drafts that were cancelled before issue.
             'notices' => $store->legalNotices()->where(fn ($q) => $q->where('status', '!=', 'cancelled')->orWhereNotNull('issued_at'))
                 ->orderBy('id')->get()->map(fn (LegalNotice $notice) => [
-                    ...$notice->only(['id', 'notice_type', 'control_number', 'status', 'delivery_state', 'intended_delivery_method', 'preceding_notice_id', 'vendor_user_id', 'monitoring_record_id']),
+                    ...$notice->only(['id', 'notice_type', 'control_number', 'status', 'delivery_state', 'intended_delivery_method', 'preceding_notice_id', 'vendor_user_id', 'monitoring_record_id', 'response_text', 'response_reason_category', 'response_channel', 'response_certified_at']),
                     'created_at' => $notice->created_at?->toIso8601String(), 'issued_at' => $notice->issued_at?->toIso8601String(),
                     'delivered_at' => $notice->delivered_at?->toIso8601String(), 'due_date_timestamp' => $notice->due_date_timestamp?->toIso8601String(),
                     'response_received_at' => $notice->response_received_at?->toIso8601String(), 'closed_at' => $notice->closed_at?->toIso8601String(),

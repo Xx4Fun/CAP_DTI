@@ -105,7 +105,10 @@ final class AnomalyDetectionEngine
                 $recordedPrice = (float) $item->recorded_price;
 
                 $signals = [];
-                $metrics = ['basket_flagged_ratio' => $basketRatio];
+                $metrics = [
+                    'basket_flagged_ratio' => $basketRatio,
+                    'observed_price' => $recordedPrice,
+                ];
                 $breakdown = [
                     'channel' => 'field_monitoring',
                     'visit_id' => $record->id,
@@ -154,6 +157,7 @@ final class AnomalyDetectionEngine
                     $signals[] = AnomalyScoringPolicy::CODE_PEER_MAD_OUTLIER;
                     $metrics['modified_z_score'] = $peerStats['z_score'];
                     $metrics['peer_median_price'] = $peerStats['median'];
+                    $metrics['observed_price'] = $recordedPrice;
                 }
 
                 // Only add systemic basket breadth when the item itself triggered a primary signal.
@@ -271,7 +275,9 @@ final class AnomalyDetectionEngine
                 $ref = $this->comparison->forItem($item, $observedDateStr);
 
                 $signals = [];
-                $metrics = [];
+                $metrics = [
+                    'observed_price' => $unitPrice,
+                ];
                 $breakdown = [
                     'channel' => 'consumer_receipt',
                     'report_id' => $report->id,
@@ -311,6 +317,7 @@ final class AnomalyDetectionEngine
                     $signals[] = AnomalyScoringPolicy::CODE_PEER_MAD_OUTLIER;
                     $metrics['modified_z_score'] = $peerStats['z_score'];
                     $metrics['peer_median_price'] = $peerStats['median'];
+                    $metrics['observed_price'] = $unitPrice;
                 }
 
                 if ($signals === []) {

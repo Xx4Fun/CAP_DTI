@@ -117,6 +117,7 @@ class LegalNoticeController extends Controller
             // The addressee is the registered owner (owner decision D4). linked_vendor_user_id and registered_owner_name record what the
             // store held when drafted; issue() refuses if either changed unreviewed.
             'draft_payload' => ['recipient_name' => $owner, 'recipient_title' => null, 'recipient_email' => $record->store->vendor?->email, 'address' => $record->store->address, 'reason' => $derived['reason'] ?? null, 'legal_bases' => $derived['legal_bases'] ?? [], 'linked_vendor_user_id' => $record->store->vendor_user_id, 'registered_owner_name' => $owner],
+            'intended_delivery_method' => 'portal',
             'delivery_state' => 'not_recorded',
         ]);
         $audit->recordOrFail($request, 'legal.draft_created', $notice, ['monitoring_record_id' => $record->id, 'item_count' => $items->count()]);
@@ -534,6 +535,7 @@ class LegalNoticeController extends Controller
                 'notice_type' => 'SCO', 'prepared_by' => $request->user()->id, 'status' => 'draft', 'source_snapshot' => $loi->source_snapshot,
                 'draft_payload' => Arr::only($loi->draft_payload ?? [], ['recipient_name', 'recipient_title', 'address', 'reason', 'registered_owner_name'])
                     + ['recipient_email' => $store->vendor?->email, 'legal_bases' => $this->derived($loi, 'SCO')['legal_bases'] ?? [], 'linked_vendor_user_id' => $store->vendor_user_id],
+                'intended_delivery_method' => 'portal',
                 'delivery_state' => 'not_recorded',
             ]);
             $audit->recordOrFail($request, 'legal.draft_created', $sco, ['monitoring_record_id' => $loi->monitoring_record_id, 'item_count' => count($itemIds), 'preceding_notice_id' => $loi->id]);
@@ -574,7 +576,7 @@ class LegalNoticeController extends Controller
         $notice->loadMissing(['store:id,store_name,address', 'preparer:id,name', 'issuer:id,name', 'attachments']);
         $data = $notice->toArray();
         $payload = $notice->draft_payload ?? [];
-        $data['readiness'] = ['case_reference' => (bool) $notice->monitoring_record_id, 'notice_type_and_basis' => filled($payload['reason'] ?? null) && (! empty($payload['legal_bases']) || ! in_array('legal_bases', config("legal_policy.rules.{$notice->notice_type}.required_fields", []), true)), 'recipient_and_delivery' => filled($payload['recipient_name'] ?? null) && filled($payload['address'] ?? null) && filled($notice->intended_delivery_method), 'evidence_and_attachments' => ! empty($notice->source_snapshot['items']), 'internal_justification' => filled($notice->internal_justification)];
+        $data['readiness'] = ['case_reference' => (bool) $notice->monitoring_record_id, 'notice_type_and_basis' => filled($payload['reason'] ?? null) && (! empty($payload['legal_bases']) || ! in_array('legal_bases', config("legal_policy.rules.{$notice->notice_type}.required_fields", []), true)), 'recipient_and_delivery' => filled($payload['recipient_name'] ?? null) && filled($payload['address'] ?? null) && filled($notice->intended_delivery_method), 'evidence_and_attachments' => ! empty($notice->source_snapshot['items'])];
         $data['policy'] = app(LegalPolicyService::class)->availability($notice->notice_type) + [
             'reasons' => config("legal_policy.rules.{$notice->notice_type}.reasons", []),
             'legal_bases' => config("legal_policy.rules.{$notice->notice_type}.legal_bases", []),

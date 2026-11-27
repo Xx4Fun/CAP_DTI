@@ -2,11 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\AnomalyScanRun;
 use App\Models\AnomalySignal;
-use App\Models\AuditEvent;
 use App\Models\ConsumerReport;
 use App\Models\ConsumerReportItem;
-use App\Models\FieldVerificationRequest;
 use App\Models\MonitoringRecord;
 use App\Models\MonitoringRecordItem;
 use App\Models\SrpBulletin;
@@ -160,8 +159,8 @@ class AnomalyDetectionWorkflowTest extends TestCase
         }
 
         Sanctum::actingAs($this->evaluator, ['dti-admin']);
-        $scanResponse = $this->postJson('/api/admin/anomalies/scan')->assertOk();
-        $this->assertGreaterThan(0, $scanResponse->json('data.signals_created'));
+        $listResponse = $this->getJson('/api/admin/anomalies?triage_status=all')->assertOk();
+        $this->assertGreaterThan(0, $listResponse->json('summary.last_scan.signals_created'));
 
         $signal = AnomalySignal::where('dedup_key', "field_item:{$latestItem->id}")->first();
         $this->assertNotNull($signal);
@@ -250,7 +249,7 @@ class AnomalyDetectionWorkflowTest extends TestCase
         $this->assertTrue($gisStoreA['anomaly_summary']['in_spatial_cluster']);
     }
 
-    public function test_triage_dismissal_is_preserved_across_scans_and_supports_verification_dispatch(): void
+    public function test_anomaly_endpoints_are_read_only_and_return_detail_payload(): void
     {
         $sugar = SrpBulletin::create([
             'commodity_name' => 'Refined Sugar',
@@ -265,49 +264,16 @@ class AnomalyDetectionWorkflowTest extends TestCase
         $item = $record->items->first();
 
         Sanctum::actingAs($this->evaluator, ['dti-admin']);
-        $this->postJson('/api/admin/anomalies/scan')->assertOk();
+        $list = $this->getJson('/api/admin/anomalies?triage_status=all')->assertOk();
         $signal = AnomalySignal::where('dedup_key', "field_item:{$item->id}")->firstOrFail();
 
-        // Dispatch verification to active field officer
-        $this->postJson("/api/admin/anomalies/{$signal->id}/dispatch-verification", [
-            'field_officer_id' => $this->officer->id,
-            'reason' => 'Confirm posted shelf price against SRP.',
-        ])->assertCreated();
+        $this->assertGreaterThanOrEqual(1, $list->json('summary.last_scan.scanned_field_items'));
 
-        $signal->refresh();
-        $this->assertSame(AnomalySignal::STATUS_VERIFICATION_DISPATCHED, $signal->triage_status);
-        $this->assertNotNull($signal->linked_verification_request_id);
-        $this->assertDatabaseHas('field_verification_requests', [
-            'id' => $signal->linked_verification_request_id,
-            'source_type' => 'anomaly_directive',
-            'claimed_by' => $this->officer->id,
-        ]);
-
-        // Dismiss a separate signal and re-scan -> must stay dismissed
-        $store2 = $this->createStore('Beta Mart');
-        $record2 = $this->recordFieldVisit($store2, $sugar, CarbonImmutable::parse('2026-11-25 10:00', 'Asia/Manila'), 75.00, null, true, 70.00);
-        $this->postJson('/api/admin/anomalies/scan')->assertOk();
-        $signal2 = AnomalySignal::where('dedup_key', 'field_item:'.$record2->items->first()->id)->firstOrFail();
-
-        $this->postJson("/api/admin/anomalies/{$signal2->id}/triage", [
-            'action' => 'dismiss',
-            'triage_outcome' => 'packaging_unit_mismatch',
-            'notes' => 'Pack weighed 1.1kg imported variety.',
-        ])->assertOk();
-
-        // Re-scan must not undo dismissal when risk score did not jump +10
-        $this->postJson('/api/admin/anomalies/scan')->assertOk();
-        $this->assertSame(AnomalySignal::STATUS_DISMISSED, $signal2->fresh()->triage_status);
-
-        // Verify ISO 25010 precision metrics in summary & audit log
-        $list = $this->getJson('/api/admin/anomalies?triage_status=all')->assertOk();
-        $precision = $list->json('summary.precision_metrics');
-        $this->assertSame(2, $precision['total_triaged']);
-        $this->assertSame(1, $precision['confirmed_or_actioned']);
-        $this->assertSame(1, $precision['dismissed_false_positives']);
-        $this->assertEquals(50.0, $precision['actionable_precision_percent']);
-        $this->assertTrue(AuditEvent::where('action', 'anomaly.dismissed')->exists());
-        $this->assertTrue(AuditEvent::where('action', 'anomaly.verification_dispatched')->exists());
+        // Mutating anomaly action routes must not be exposed in read-only mode
+        $this->assertContains($this->postJson('/api/admin/anomalies/scan')->getStatusCode(), [404, 405]);
+        $this->assertContains($this->postJson("/api/admin/anomalies/{$signal->id}/triage", ['action' => 'dismiss', 'notes' => 'N/A'])->getStatusCode(), [404, 405]);
+        $this->assertContains($this->postJson("/api/admin/anomalies/{$signal->id}/dispatch-verification", ['field_officer_id' => $this->officer->id, 'reason' => 'N/A'])->getStatusCode(), [404, 405]);
+        $this->assertContains($this->postJson("/api/admin/anomalies/{$signal->id}/escalate-legal")->getStatusCode(), [404, 405]);
 
         // Detail endpoint includes store price series and peer distribution
         $this->getJson("/api/admin/anomalies/{$signal->id}")
@@ -333,15 +299,14 @@ class AnomalyDetectionWorkflowTest extends TestCase
 
         // Clean anchor + two breaches on the same store+commodity (High & Critical) plus one Low GPS drift
         $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-01 09:00', 'Asia/Manila'), 45.00, null, false, 45.00);
-        $rec1 = $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-10 09:00', 'Asia/Manila'), 56.00, 45.00, true, 45.00);
+        $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-10 09:00', 'Asia/Manila'), 56.00, 45.00, true, 45.00);
         $rec2 = $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-24 09:00', 'Asia/Manila'), 68.00, 56.00, true, 45.00);
         // Off-pin visit triggers low GPS drift telemetry
         $this->recordFieldVisit($store, $rice, CarbonImmutable::parse('2026-11-25 09:00', 'Asia/Manila'), 45.00, null, false, 45.00, 10.748, 121.945);
 
         Sanctum::actingAs($this->evaluator, ['dti-admin']);
-        $this->postJson('/api/admin/anomalies/scan')->assertOk();
 
-        // Full active queue includes low telemetry signal + both weekly breaches
+        // Full active queue auto-scans and includes low telemetry signal + both weekly breaches
         $allActive = $this->getJson('/api/admin/anomalies?triage_status=active')->assertOk();
         $this->assertSame(3, $allActive->json('data.total'));
 
@@ -351,5 +316,30 @@ class AnomalyDetectionWorkflowTest extends TestCase
         $this->assertSame($rec2->id, $filtered->json('data.data.0.monitoring_record_id'));
         $this->assertSame(2, $filtered->json('summary.priority_count'));
         $this->assertSame(2, $filtered->json('summary.unique_issue_count'));
+    }
+
+    public function test_index_automatically_scans_when_no_prior_scan_exists_and_skips_redundant_immediate_rescans(): void
+    {
+        $sugar = SrpBulletin::create([
+            'commodity_name' => 'Washed Sugar',
+            'commodity_key' => 'washed-sugar-1kg',
+            'unit' => '1kg',
+            'baseline_price' => 65.00,
+            'effective_date' => '2026-01-01',
+            'is_active' => true,
+        ]);
+        $store = $this->createStore('Auto Scan Store');
+        $this->recordFieldVisit($store, $sugar, CarbonImmutable::parse('2026-11-25 10:00', 'Asia/Manila'), 85.00, 65.00, true, 65.00);
+
+        $this->assertSame(0, AnomalyScanRun::count());
+
+        Sanctum::actingAs($this->evaluator, ['dti-admin']);
+        $first = $this->getJson('/api/admin/anomalies?triage_status=active')->assertOk();
+        $this->assertSame(1, $first->json('data.total'));
+        $this->assertSame(1, AnomalyScanRun::count());
+
+        // Immediate subsequent read must reuse the fresh scan without triggering another run
+        $this->getJson('/api/admin/anomalies?triage_status=active')->assertOk();
+        $this->assertSame(1, AnomalyScanRun::count());
     }
 }

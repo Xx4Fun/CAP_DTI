@@ -24,8 +24,23 @@ class VendorAuthController extends Controller
 
     public function register(Request $request, CommodityImageStorage $images, AuditTrailService $audit)
     {
+        if (! $request->filled('name') && $request->filled('first_name') && $request->filled('last_name')) {
+            $request->merge(['name' => preg_replace('/\s+/', ' ', trim($request->input('first_name').' '.$request->input('middle_name').' '.$request->input('last_name').' '.$request->input('suffix')))]);
+        }
+        if (! $request->filled('owner_name') && $request->filled('owner_first_name') && $request->filled('owner_last_name')) {
+            $request->merge(['owner_name' => preg_replace('/\s+/', ' ', trim($request->input('owner_first_name').' '.$request->input('owner_middle_name').' '.$request->input('owner_last_name').' '.$request->input('owner_suffix')))]);
+        }
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'first_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'middle_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'last_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'suffix' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'owner_first_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'owner_middle_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'owner_last_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'owner_suffix' => ['sometimes', 'nullable', 'string', 'max:20'],
             'email' => ['required', 'email', 'max:255'],
             'password' => ['required', 'string', 'min:12', 'confirmed'],
             'store_name' => ['required', 'string', 'max:255'],
@@ -219,8 +234,23 @@ class VendorAuthController extends Controller
     public function resubmitRegistration(Request $request, CommodityImageStorage $images, AuditTrailService $audit)
     {
         $user = $this->vendorRegistrationUser($request);
+        if (! $request->filled('name') && $request->filled('first_name') && $request->filled('last_name')) {
+            $request->merge(['name' => preg_replace('/\s+/', ' ', trim($request->input('first_name').' '.$request->input('middle_name').' '.$request->input('last_name').' '.$request->input('suffix')))]);
+        }
+        if (! $request->filled('owner_name') && $request->filled('owner_first_name') && $request->filled('owner_last_name')) {
+            $request->merge(['owner_name' => preg_replace('/\s+/', ' ', trim($request->input('owner_first_name').' '.$request->input('owner_middle_name').' '.$request->input('owner_last_name').' '.$request->input('owner_suffix')))]);
+        }
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'first_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'middle_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'last_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'suffix' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'owner_first_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'owner_middle_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'owner_last_name' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'owner_suffix' => ['sometimes', 'nullable', 'string', 'max:20'],
             'store_name' => ['required', 'string', 'max:255'],
             'owner_name' => ['required', 'string', 'max:255'],
             'representative_title' => ['required', 'string', 'in:Owner,Manager'],

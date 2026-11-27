@@ -214,7 +214,15 @@ class RegulatoryDecisionsTest extends TestCase
 
         // A notice citing only the first product: the visit waits on it, and no-action is refused meanwhile.
         $loi = $this->issuedLoi($record, [$items[0]]);
-        $this->assertSame($loi, $pending()->firstWhere('id', $record->id)['open_notice']['id']);
+        $openNotice = $pending()->firstWhere('id', $record->id)['open_notice'];
+        $this->assertSame($loi, $openNotice['id']);
+        $this->assertSame('LOI', $openNotice['notice_type']);
+        $this->assertSame('issued', $openNotice['status']);
+        $this->assertArrayHasKey('control_number', $openNotice);
+        $this->assertArrayHasKey('delivery_state', $openNotice);
+        $this->assertArrayHasKey('due_date_timestamp', $openNotice);
+        $this->assertArrayHasKey('response_received_at', $openNotice);
+        $this->assertArrayHasKey('overdue', $openNotice);
         $this->asAdmin()->postJson("/api/admin/monitoring-records/{$record->id}/no-action", ['reason' => 'Shelf tag error corrected.'])->assertConflict();
 
         $this->close($loi, 'violation_confirmed');

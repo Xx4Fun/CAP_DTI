@@ -531,10 +531,18 @@ class MonitoringRecordController extends Controller
         if (! $ids) return;
         $undecided = MonitoringRecordItem::whereIn('monitoring_record_id', $ids)->undecidedEligible()->get(['id', 'monitoring_record_id'])->groupBy('monitoring_record_id');
         $open = LegalNotice::whereIn('monitoring_record_id', $ids)->whereIn('status', ['draft', 'issued', 'response_received'])
-            ->get(['id', 'monitoring_record_id', 'notice_type', 'status', 'control_number'])->keyBy('monitoring_record_id');
+            ->get([
+                'id', 'monitoring_record_id', 'notice_type', 'status',
+                'control_number', 'delivery_state', 'due_date_timestamp',
+                'response_received_at',
+            ])->keyBy('monitoring_record_id');
         foreach ($records as $record) {
+            $notice = $open[$record->id] ?? null;
+            if ($notice) {
+                $notice->setAttribute('overdue', (bool) ($notice->due_date_timestamp?->isPast() && ! in_array($notice->status, ['response_received', 'closed', 'cancelled'], true)));
+            }
             $record->setAttribute('undecided_item_ids', ($undecided[$record->id] ?? collect())->pluck('id')->values()->all());
-            $record->setAttribute('open_notice', $open[$record->id] ?? null);
+            $record->setAttribute('open_notice', $notice);
         }
     }
 

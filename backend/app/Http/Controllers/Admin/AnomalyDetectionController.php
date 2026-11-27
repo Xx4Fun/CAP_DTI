@@ -5,26 +5,31 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AnomalyScanRun;
 use App\Models\AnomalySignal;
-use App\Models\FieldVerificationRequest;
+use App\Models\ConsumerReport;
+use App\Models\MonitoringRecord;
+use App\Models\RegulatoryEmergency;
 use App\Models\SrpBulletin;
 use App\Models\Store;
+use App\Models\SystemSetting;
 use App\Models\TemporalInspection;
 use App\Models\User;
 use App\Services\Admin\AdminAuthorizationService;
-use App\Services\Admin\AuditTrailService;
 use App\Services\Anomaly\AnomalyDetectionEngine;
 use App\Services\Anomaly\AnomalyScoringPolicy;
 use App\Services\Anomaly\StatisticalMath;
-use App\Services\FieldNotificationService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 class AnomalyDetectionController extends Controller
 {
-    public function index(Request $request, AdminAuthorizationService $auth)
+    public function index(Request $request, AdminAuthorizationService $auth, AnomalyDetectionEngine $engine)
     {
         $auth->requireManager($request->user());
+        $this->ensureFreshScanIfNeeded($request->user(), $engine);
 
         $filters = $request->validate([
             'triage_status' => ['nullable', Rule::in(['all', 'active', 'open', 'under_review', 'verification_dispatched', 'escalated_legal', 'dismissed'])],
@@ -124,30 +129,6 @@ class AnomalyDetectionController extends Controller
         ]);
     }
 
-    public function scan(Request $request, AdminAuthorizationService $auth, AnomalyDetectionEngine $engine, AuditTrailService $audit)
-    {
-        $auth->requireManager($request->user());
-        $data = $request->validate([
-            'lookback_days' => ['nullable', 'integer', 'min:7', 'max:180'],
-        ]);
-
-        $run = $engine->scanAll($request->user(), 'manual', (int) ($data['lookback_days'] ?? 60));
-
-        $audit->recordOrFail($request, 'anomaly.scan_completed', $run, [
-            'scanned_field_items' => $run->scanned_field_items,
-            'scanned_consumer_items' => $run->scanned_consumer_items,
-            'signals_created' => $run->signals_created,
-            'signals_updated' => $run->signals_updated,
-            'clusters_detected' => $run->clusters_detected,
-            'duration_ms' => $run->duration_ms,
-        ]);
-
-        return response()->json([
-            'data' => $run,
-            'summary' => $this->buildSummary(),
-        ]);
-    }
-
     public function show(Request $request, AnomalySignal $anomalySignal, AdminAuthorizationService $auth)
     {
         $auth->requireManager($request->user());
@@ -230,147 +211,6 @@ class AnomalyDetectionController extends Controller
                 'related_signals' => $relatedSignals,
             ],
         ]);
-    }
-
-    public function triage(Request $request, AnomalySignal $anomalySignal, AdminAuthorizationService $auth, AuditTrailService $audit)
-    {
-        $auth->requireManager($request->user());
-        $data = $request->validate([
-            'action' => ['required', Rule::in(['mark_review', 'dismiss'])],
-            'triage_outcome' => ['nullable', Rule::in(['false_positive_ocr', 'legitimate_market_adjustment', 'packaging_unit_mismatch', 'resolved_superseded', 'other'])],
-            'notes' => [$request->input('action') === 'dismiss' ? 'required' : 'nullable', 'string', 'max:2000'],
-        ]);
-
-        $updated = DB::transaction(function () use ($request, $anomalySignal, $data, $audit) {
-            if ($anomalySignal->store_id) {
-                Store::whereKey($anomalySignal->store_id)->lockForUpdate()->first();
-            }
-            $signal = AnomalySignal::query()->lockForUpdate()->findOrFail($anomalySignal->id);
-            $nextStatus = $data['action'] === 'dismiss' ? AnomalySignal::STATUS_DISMISSED : AnomalySignal::STATUS_UNDER_REVIEW;
-
-            $signal->update([
-                'triage_status' => $nextStatus,
-                'triage_outcome' => $data['action'] === 'dismiss' ? ($data['triage_outcome'] ?? 'other') : null,
-                'triage_notes' => $data['notes'] ?? null,
-                'triaged_by' => $request->user()->id,
-                'triaged_at' => now(),
-            ]);
-
-            $auditAction = $data['action'] === 'dismiss' ? 'anomaly.dismissed' : 'anomaly.triaged';
-            $audit->recordOrFail($request, $auditAction, $signal, [
-                'store_id' => $signal->store_id,
-                'triage_status' => $nextStatus,
-                'triage_outcome' => $signal->triage_outcome,
-                'risk_score' => $signal->risk_score,
-            ]);
-
-            return $signal->fresh(['store:id,store_name,address', 'triager:id,name']);
-        });
-
-        return response()->json(['data' => $updated]);
-    }
-
-    public function dispatchVerification(
-        Request $request,
-        AnomalySignal $anomalySignal,
-        AdminAuthorizationService $auth,
-        AuditTrailService $audit,
-        FieldNotificationService $notifications
-    ) {
-        $auth->requireManager($request->user());
-        abort_unless($anomalySignal->store_id !== null, 422, 'A store-linked anomaly is required to dispatch a field verification visit.');
-
-        $data = $request->validate([
-            'field_officer_id' => ['required', Rule::exists('users', 'id')->where(fn ($q) => $q->where('role', 'field_officer')->where('is_active', true))],
-            'reason' => ['required', 'string', 'max:2000'],
-        ]);
-        $officer = User::findOrFail($data['field_officer_id']);
-
-        $result = DB::transaction(function () use ($request, $anomalySignal, $officer, $data, $audit, $notifications) {
-            $store = Store::whereKey($anomalySignal->store_id)->lockForUpdate()->firstOrFail();
-            abort_unless($store->is_active, 422, 'An active establishment is required.');
-            $signal = AnomalySignal::query()->lockForUpdate()->findOrFail($anomalySignal->id);
-
-            $verification = FieldVerificationRequest::create([
-                'consumer_report_id' => $signal->consumer_report_id,
-                'source_type' => 'anomaly_directive',
-                'store_id' => $store->id,
-                'requested_by' => $request->user()->id,
-                'claimed_by' => $officer->id,
-                'status' => 'claimed',
-                'reason' => $data['reason'],
-                'context_json' => [
-                    'anomaly_signal_id' => $signal->id,
-                    'risk_score' => $signal->risk_score,
-                    'severity' => $signal->severity,
-                    'signals' => $signal->signal_types_json,
-                ],
-                'requested_at' => now(),
-                'claimed_at' => now(),
-            ]);
-
-            $signal->update([
-                'triage_status' => AnomalySignal::STATUS_VERIFICATION_DISPATCHED,
-                'triage_outcome' => 'verification_sent',
-                'triage_notes' => $data['reason'],
-                'triaged_by' => $request->user()->id,
-                'triaged_at' => now(),
-                'linked_verification_request_id' => $verification->id,
-            ]);
-
-            $audit->recordOrFail($request, 'anomaly.verification_dispatched', $signal, [
-                'store_id' => $store->id,
-                'field_officer_id' => $officer->id,
-                'verification_request_id' => $verification->id,
-                'risk_score' => $signal->risk_score,
-            ]);
-
-            $notifications->send($officer, 'verification_assigned', [
-                'verification_request_id' => $verification->id,
-                'store_id' => $store->id,
-                'store_name' => $store->store_name,
-            ]);
-
-            return [$signal->fresh(['store:id,store_name,address', 'triager:id,name', 'verificationRequest:id,status,claimed_by']), $verification];
-        });
-
-        return response()->json([
-            'data' => $result[0],
-            'verification_request' => $result[1],
-        ], 201);
-    }
-
-    public function escalateLegal(Request $request, AnomalySignal $anomalySignal, AdminAuthorizationService $auth, AuditTrailService $audit)
-    {
-        $auth->requireManager($request->user());
-        $data = $request->validate([
-            'notes' => ['nullable', 'string', 'max:2000'],
-        ]);
-
-        $updated = DB::transaction(function () use ($request, $anomalySignal, $data, $audit) {
-            if ($anomalySignal->store_id) {
-                Store::whereKey($anomalySignal->store_id)->lockForUpdate()->first();
-            }
-            $signal = AnomalySignal::query()->lockForUpdate()->findOrFail($anomalySignal->id);
-            $signal->update([
-                'triage_status' => AnomalySignal::STATUS_ESCALATED_LEGAL,
-                'triage_outcome' => 'confirmed_action',
-                'triage_notes' => $data['notes'] ?? $signal->triage_notes,
-                'triaged_by' => $request->user()->id,
-                'triaged_at' => now(),
-            ]);
-
-            $audit->recordOrFail($request, 'anomaly.escalated', $signal, [
-                'store_id' => $signal->store_id,
-                'monitoring_record_id' => $signal->monitoring_record_id,
-                'consumer_report_id' => $signal->consumer_report_id,
-                'risk_score' => $signal->risk_score,
-            ]);
-
-            return $signal->fresh(['store:id,store_name,address', 'triager:id,name']);
-        });
-
-        return response()->json(['data' => $updated]);
     }
 
     private function buildSummary(): array
@@ -456,5 +296,50 @@ class AnomalyDetectionController extends Controller
         }
 
         return ($row->store_id ?? 0).'|'.($row->commodity_key ?: $row->dedup_key);
+    }
+
+    private function ensureFreshScanIfNeeded(?User $actor, AnomalyDetectionEngine $engine): void
+    {
+        try {
+            $hasSourceData = MonitoringRecord::query()->where('status', 'accepted')->exists()
+                || ConsumerReport::query()->exists();
+            if (! $hasSourceData) {
+                return;
+            }
+
+            $lastScan = AnomalyScanRun::query()->latest('id')->first();
+            $needsScan = $lastScan === null || $lastScan->created_at->lt(now()->subHours(6));
+
+            if (! $needsScan) {
+                $latestTimestamps = array_filter([
+                    MonitoringRecord::query()->where('status', 'accepted')->max('updated_at'),
+                    ConsumerReport::query()->max('updated_at'),
+                    RegulatoryEmergency::query()->max('updated_at'),
+                    SrpBulletin::query()->max('updated_at'),
+                    Schema::hasTable('system_settings')
+                        ? SystemSetting::query()->where('key', 'anomaly_threshold_percent')->value('updated_at')
+                        : null,
+                ]);
+
+                $now = now();
+                foreach ($latestTimestamps as $ts) {
+                    $parsed = CarbonImmutable::parse((string) $ts, config('app.timezone', 'UTC'));
+                    if ($parsed->gt($lastScan->created_at) && $parsed->lte($now->addSeconds(5))) {
+                        $needsScan = true;
+                        break;
+                    }
+                }
+            }
+
+            if (! $needsScan) {
+                return;
+            }
+
+            Cache::lock('anomaly_auto_scan', 30)->get(function () use ($actor, $engine): void {
+                $engine->scanAll($actor, 'auto', 60);
+            });
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
     }
 }

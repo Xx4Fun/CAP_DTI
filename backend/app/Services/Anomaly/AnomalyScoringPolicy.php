@@ -36,8 +36,8 @@ final class AnomalyScoringPolicy
         self::CODE_SRP_BREACH => 'Above SRP Baseline',
         self::CODE_PREVIOUS_VISIT_SPIKE => 'Sharp Visit-over-Visit Spike',
         self::CODE_CREEPING_30D_VELOCITY => '30-Day Cumulative Price Creep',
-        self::CODE_EWMA_VOLATILITY_BREAK => 'Historical Volatility Band Break (EWMA 2σ)',
-        self::CODE_PEER_MAD_OUTLIER => 'Cross-Store Peer Outlier (Modified Z-Score)',
+        self::CODE_EWMA_VOLATILITY_BREAK => 'Above Store\'s Historical Price Ceiling',
+        self::CODE_PEER_MAD_OUTLIER => 'Priced Above San Jose Store Median',
         self::CODE_CROSS_SOURCE_CORROBORATED => 'Corroborated by Field & Consumer Evidence',
         self::CODE_SHELF_VS_POS_DIVERGENCE => 'Shelf-Tag vs. POS Receipt Discrepancy',
         self::CODE_CONSUMER_UNVERIFIED_STORE_SURGE => 'Multi-Receipt Alert on Unmonitored Store',
@@ -46,12 +46,40 @@ final class AnomalyScoringPolicy
         self::CODE_TELEMETRY_GPS_DRIFT => 'Visit GPS Location Drift (>150 m)',
     ];
 
+    public const CATEGORY_STATUTORY = 'statutory';
+    public const CATEGORY_TEMPORAL = 'temporal';
+    public const CATEGORY_PEER_MARKET = 'peer_market';
+    public const CATEGORY_CORROBORATION = 'corroboration';
+
+    public const CATEGORY_LABELS = [
+        self::CATEGORY_STATUTORY => 'Price Act & Statutory Breach',
+        self::CATEGORY_TEMPORAL => 'Longitudinal Price Variance',
+        self::CATEGORY_PEER_MARKET => 'Municipal Market Comparison',
+        self::CATEGORY_CORROBORATION => 'Cross-Source & Integrity',
+    ];
+
+    public static function categoryFor(string $code): string
+    {
+        return match ($code) {
+            self::CODE_EMERGENCY_CEILING_BREACH,
+            self::CODE_SRP_BREACH => self::CATEGORY_STATUTORY,
+
+            self::CODE_CREEPING_30D_VELOCITY,
+            self::CODE_PREVIOUS_VISIT_SPIKE,
+            self::CODE_EWMA_VOLATILITY_BREAK => self::CATEGORY_TEMPORAL,
+
+            self::CODE_PEER_MAD_OUTLIER => self::CATEGORY_PEER_MARKET,
+
+            default => self::CATEGORY_CORROBORATION,
+        };
+    }
+
     /**
      * Calculate deterministic 0–100 composite risk score, severity tier, and explainable score breakdown.
      *
      * @param  array<int, string>  $signalCodes
      * @param  array<string, mixed>  $metrics
-     * @return array{risk_score: int, severity: string, components: array<int, array{code: string, label: string, points: int, detail: string}>}
+     * @return array{risk_score: int, severity: string, components: array<int, array{code: string, label: string, category: string, category_label: string, points: int, detail: string}>}
      */
     public static function score(array $signalCodes, array $metrics = []): array
     {
@@ -62,9 +90,12 @@ final class AnomalyScoringPolicy
         foreach ($unique as $code) {
             [$points, $detail] = self::pointsFor($code, $metrics);
             $total += $points;
+            $category = self::categoryFor($code);
             $components[] = [
                 'code' => $code,
                 'label' => self::LABELS[$code] ?? $code,
+                'category' => $category,
+                'category_label' => self::CATEGORY_LABELS[$category] ?? 'Regulatory Finding',
                 'points' => $points,
                 'detail' => $detail,
             ];
@@ -120,7 +151,7 @@ final class AnomalyScoringPolicy
             ],
             self::CODE_PEER_MAD_OUTLIER => [
                 ((float) ($metrics['modified_z_score'] ?? 0.0)) >= self::MODIFIED_Z_SEVERE ? 28 : 20,
-                sprintf('Modified Z-Score = %.2f vs. municipal peer median (₱%.2f)', (float) ($metrics['modified_z_score'] ?? 0.0), (float) ($metrics['peer_median_price'] ?? 0.0)),
+                self::formatPeerOutlierDetail($metrics),
             ],
             self::CODE_CROSS_SOURCE_CORROBORATED => [
                 20,
@@ -132,7 +163,7 @@ final class AnomalyScoringPolicy
             ],
             self::CODE_EWMA_VOLATILITY_BREAK => [
                 15,
-                sprintf('Exceeded store historical 2σ EWMA control ceiling (₱%.2f)', (float) ($metrics['ewma_upper_limit'] ?? 0.0)),
+                self::formatEwmaDetail($metrics),
             ],
             self::CODE_SPATIAL_CLUSTER_SURGE => [
                 15,
@@ -144,5 +175,53 @@ final class AnomalyScoringPolicy
             ],
             default => [10, $code],
         };
+    }
+
+    /** @param array<string, mixed> $metrics */
+    private static function formatEwmaDetail(array $metrics): string
+    {
+        $limit = (float) ($metrics['ewma_upper_limit'] ?? 0.0);
+        $observed = (float) ($metrics['observed_price'] ?? 0.0);
+        $diff = $observed > 0 && $limit > 0 ? max(0.0, $observed - $limit) : null;
+
+        if ($diff !== null && $diff > 0.01) {
+            return sprintf(
+                'Store price (₱%.2f) rose +₱%.2f above its 60-day historical ceiling (₱%.2f), showing an unusual price jump compared to this store\'s normal pricing pattern.',
+                $observed,
+                $diff,
+                $limit
+            );
+        }
+
+        return sprintf(
+            'Store price rose above its 60-day historical price ceiling (₱%.2f), showing an unusual price jump for this store.',
+            $limit
+        );
+    }
+
+    /** @param array<string, mixed> $metrics */
+    private static function formatPeerOutlierDetail(array $metrics): string
+    {
+        $z = (float) ($metrics['modified_z_score'] ?? 0.0);
+        $median = (float) ($metrics['peer_median_price'] ?? 0.0);
+        $observed = (float) ($metrics['observed_price'] ?? 0.0);
+        $diff = $observed > 0 && $median > 0 ? max(0.0, $observed - $median) : null;
+        $diffPct = $median > 0 && $diff !== null ? ($diff / $median) * 100.0 : null;
+
+        if ($diff !== null && $diff > 0.01 && $diffPct !== null) {
+            return sprintf(
+                'Store is charging ₱%.2f more (+%.1f%%) than the prevailing San Jose store median of ₱%.2f. This indicates an isolated price markup compared to local competitors (Z = %.2f).',
+                $diff,
+                $diffPct,
+                $median,
+                $z
+            );
+        }
+
+        return sprintf(
+            'Store price is significantly higher than other San Jose retailers (San Jose median: ₱%.2f, Z = %.2f).',
+            $median,
+            $z
+        );
     }
 }
