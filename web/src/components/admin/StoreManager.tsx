@@ -3,7 +3,8 @@ import { adminApi } from '../../services/adminApi'
 import type { GisMonitoringPayload, GisStoreRecord, StoreRecord } from '../../types/admin'
 import type { NavigateTo } from './AdminShell'
 import { StoreMap } from './StoreMap'
-import { MAP_LAYERS, STATUS_STYLE, VISITS_UNLOADED, weekLabel, type LayerId, type PinStatus } from './storeMapUtils'
+import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react'
+import { MAP_LAYERS, STATUS_STYLE, VISITS_UNLOADED, weekLabel, getMondayKey, getPreviousMondayKey, getNextMondayKey, type LayerId, type PinStatus } from './storeMapUtils'
 
 // chart.js lives in the detail overlay; keep it out of the map's first load.
 const StoreDetailOverlay = lazy(() => import('./StoreDetailOverlay').then((module) => ({ default: module.StoreDetailOverlay })))
@@ -154,7 +155,8 @@ export const StoreManager: React.FC<{ onNavigate?: NavigateTo }> = ({ onNavigate
   const categories = counts[VISITS_UNLOADED.id] ? [VISITS_UNLOADED] : layer.categories
 
   const weeks = payload?.weeks ?? []
-  const sliderWeek = targetWeek ?? payload?.week.key
+  const activeWeekKey = targetWeek ?? payload?.week.key
+  const weekIndex = activeWeekKey ? weeks.indexOf(activeWeekKey) : -1
   const weekPending = payload !== null && targetWeek !== undefined && targetWeek !== payload.week.key
   const verificationCount = stores.filter((store) => pinOf(store).badge).length
 
@@ -232,22 +234,98 @@ export const StoreManager: React.FC<{ onNavigate?: NavigateTo }> = ({ onNavigate
 
         {layerId !== 'compliance' && payload && (
           <div className="gis-week">
-            <label htmlFor="gis-week-slider">Week of {weekLabel(payload.week.key, payload.week.ends_on)}</label>
-            {weeks.length > 1 && sliderWeek && (
-              <input
-                id="gis-week-slider"
-                type="range"
-                min={0}
-                max={weeks.length - 1}
-                step={1}
-                value={Math.max(0, weeks.indexOf(sliderWeek))}
-                aria-valuetext={weekLabel(sliderWeek)}
-                onChange={(e) => {
-                  // Hold the commodity on screen, even if it was only the default, so weeks compare like with like.
-                  if (activeCommodity) chooseCommodity(activeCommodity)
-                  setTargetWeek(weeks[Number(e.target.value)])
-                }}
-              />
+            <div className="gis-week-header">
+              <label htmlFor="gis-week-select">Week of {weekLabel(payload.week.key, payload.week.ends_on)}</label>
+              {payload.week.is_current && (
+                <span className="gis-current-week-badge">Current Week</span>
+              )}
+            </div>
+            {weeks.length > 0 && activeWeekKey && (
+              <div className="gis-temporal-navigator">
+                <div className="gis-week-select-wrap">
+                  <select
+                    id="gis-week-select"
+                    aria-label="Surveillance week"
+                    value={activeWeekKey}
+                    onChange={(e) => {
+                      if (activeCommodity) chooseCommodity(activeCommodity)
+                      setTargetWeek(e.target.value)
+                    }}
+                  >
+                    {weeks.slice().reverse().map((w) => {
+                      const isCurrent = payload.week.key === w && payload.week.is_current
+                      return (
+                        <option key={w} value={w}>
+                          {weekLabel(w)} {isCurrent ? '★ (Current Week)' : ''}
+                        </option>
+                      )
+                    })}
+                  </select>
+                </div>
+
+                <div className="gis-temporal-row">
+                  <div className="gis-stepper-group">
+                    <button
+                      type="button"
+                      className="gis-step-btn"
+                      title="Previous surveillance week"
+                      aria-label="Previous week"
+                      onClick={() => {
+                        if (activeCommodity) chooseCommodity(activeCommodity)
+                        const target = weekIndex > 0 ? weeks[weekIndex - 1] : getPreviousMondayKey(activeWeekKey)
+                        setTargetWeek(target)
+                      }}
+                    >
+                      <ChevronLeft size={18} strokeWidth={2.5} />
+                    </button>
+                    <button
+                      type="button"
+                      className="gis-step-btn"
+                      title="Next surveillance week"
+                      aria-label="Next week"
+                      disabled={Boolean(activeWeekKey && weeks.length > 0 && activeWeekKey >= weeks[weeks.length - 1])}
+                      onClick={() => {
+                        if (activeCommodity) chooseCommodity(activeCommodity)
+                        const target = weekIndex >= 0 && weekIndex < weeks.length - 1
+                          ? weeks[weekIndex + 1]
+                          : getNextMondayKey(activeWeekKey)
+                        setTargetWeek(target)
+                      }}
+                    >
+                      <ChevronRight size={18} strokeWidth={2.5} />
+                    </button>
+                  </div>
+
+                  <div className="gis-date-picker-wrap" title="Jump to date's surveillance cycle">
+                    <Calendar size={13} className="gis-calendar-icon" />
+                    <input
+                      type="date"
+                      aria-label="Jump to date"
+                      value={activeWeekKey}
+                      onChange={(e) => {
+                        if (!e.target.value) return
+                        const monday = getMondayKey(e.target.value)
+                        if (activeCommodity) chooseCommodity(activeCommodity)
+                        setTargetWeek(monday)
+                      }}
+                    />
+                  </div>
+
+                  {targetWeek && targetWeek !== weeks[weeks.length - 1] && (
+                    <button
+                      type="button"
+                      className="gis-current-jump-btn"
+                      title="Jump to latest surveillance week"
+                      onClick={() => {
+                        if (activeCommodity) chooseCommodity(activeCommodity)
+                        setTargetWeek(weeks[weeks.length - 1])
+                      }}
+                    >
+                      Latest
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
             {weekPending && targetWeek && (loadError
               ? <p role="alert" className="gis-note error">Week of {weekLabel(targetWeek)} could not be loaded. <button type="button" onClick={retry}>Retry</button></p>

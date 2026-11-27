@@ -16,7 +16,6 @@ vi.mock('../../services/adminApi', () => ({
   },
 }))
 
-// The full suite runs files in parallel; the default 1 s wait for lazy renders is too tight under that load.
 configure({ asyncUtilTimeout: 5000 })
 
 const api = vi.mocked(adminApi)
@@ -44,7 +43,7 @@ describe('StoreCommunications', () => {
     ], current_page: 1, last_page: 1, total: 2 })
   })
 
-  it('lists stores with unread counts and shows messages and notice cards in one thread', async () => {
+  it('lists stores with unread counts and shows direct messages in thread', async () => {
     api.getConversation.mockResolvedValue(thread())
     const user = userEvent.setup()
     render(<StoreCommunications />)
@@ -55,9 +54,8 @@ describe('StoreCommunications', () => {
 
     await user.click(within(list).getByRole('button', { name: /Antique Grocery/ }))
     expect(await screen.findByText('Supplier raised prices.', { selector: 'p' })).toBeInTheDocument()
-    expect(screen.getByRole('article', { name: /Letter of Inquiry LOI-2026-000011/ })).toBeInTheDocument()
-    // Later steps appear as their own timeline entries at the time they happened.
-    expect(screen.getByRole('button', { name: /LOI-2026-000011 · Delivery recorded: received/ })).toBeInTheDocument()
+    // Notice cards are not in the chat stream
+    expect(screen.queryByRole('article', { name: /Letter of Inquiry LOI-2026-000011/ })).not.toBeInTheDocument()
     expect(within(list).queryByLabelText('2 unread')).not.toBeInTheDocument()
   })
 
@@ -73,7 +71,6 @@ describe('StoreCommunications', () => {
     await user.click(await screen.findByRole('button', { name: /Antique Grocery/ }))
 
     await screen.findByText('Reply by Friday.')
-    // Neither the vendor's message nor a colleague's carries the menu.
     expect(screen.getAllByRole('button', { name: 'Message options' })).toHaveLength(1)
 
     await user.click(screen.getByRole('button', { name: 'Message options' }))
@@ -108,18 +105,30 @@ describe('StoreCommunications', () => {
     expect(screen.getByLabelText('Message')).toHaveValue('')
   })
 
-  it('hands off an eligible visit to Legal Actions and opens notice cards there', async () => {
+  it('swaps body to Formal Notices & Responses and hands off to Legal Actions', async () => {
     api.getConversation.mockResolvedValue(thread())
     const onNavigate = vi.fn()
     const user = userEvent.setup()
     render(<StoreCommunications onNavigate={onNavigate} />)
     await user.click(await screen.findByRole('button', { name: /Antique Grocery/ }))
 
-    await user.click(await screen.findByRole('button', { name: 'Prepare LOI/SCO' }))
-    await user.click(screen.getByRole('button', { name: 'Prepare notice' }))
-    expect(onNavigate).toHaveBeenLastCalledWith('legal_actions', expect.objectContaining({ source_record: 42 }))
+    // Switch to Formal Notices & Responses view via header action button
+    await user.click(screen.getByRole('button', { name: /Formal Notices & Responses/ }))
+    const filings = screen.getByRole('region', { name: 'Formal Notices & Responses' })
+    expect(within(filings).getByText('LOI-2026-000011')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Open in Legal Actions' }))
+    // Header button altered to Direct Messages
+    const backToMessagesBtn = screen.getByRole('button', { name: /Direct Messages/ })
+    expect(backToMessagesBtn).toBeInTheDocument()
+
+    // Clicking it swaps back to direct messages view
+    await user.click(backToMessagesBtn)
+    expect(screen.getByLabelText('Message')).toBeInTheDocument()
+
+    // Switch back to filings view to test legal actions handoff
+    await user.click(screen.getByRole('button', { name: /Formal Notices & Responses/ }))
+    const filingsAgain = screen.getByRole('region', { name: 'Formal Notices & Responses' })
+    await user.click(within(filingsAgain).getByRole('button', { name: 'Open in Legal Actions' }))
     expect(onNavigate).toHaveBeenLastCalledWith('legal_actions', { source_notice: 11 })
   })
 
@@ -131,7 +140,6 @@ describe('StoreCommunications', () => {
 
     expect(await screen.findByText(/conversation is read-only/i)).toBeInTheDocument()
     expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Prepare LOI/SCO' })).toBeDisabled()
   })
 
   it('rejects unsupported attachment types before upload', async () => {
@@ -174,10 +182,119 @@ describe('StoreCommunications', () => {
     await user.click(screen.getByRole('button', { name: 'Send' }))
     expect(await screen.findByText('Sent just now', { selector: 'p' })).toBeInTheDocument()
 
-    // A poll that started before the send returns the old page.
     document.dispatchEvent(new Event('visibilitychange'))
     await waitFor(() => expect(api.getConversation).toHaveBeenCalledTimes(2))
     expect(await screen.findByText('Supplier raised prices.', { selector: 'p' })).toBeInTheDocument()
     expect(screen.getByText('Sent just now', { selector: 'p' })).toBeInTheDocument()
+  })
+
+  it('pinpoints a notice and swaps body between messages and filings', async () => {
+    api.getConversation.mockResolvedValue(thread())
+    api.sendStoreMessage.mockResolvedValue({
+      id: 10,
+      sender_side: 'dti',
+      sender_name: 'Evaluator',
+      vendor_user_id: 3,
+      body: '[Ref: LOI-2026-000011] Please submit distributor receipt.',
+      read_at: null,
+      created_at: '2026-09-28T02:00:00Z',
+      attachment: null,
+    })
+    const user = userEvent.setup()
+    render(<StoreCommunications />)
+    await user.click(await screen.findByRole('button', { name: /Antique Grocery/ }))
+
+    // Switch to Formal Notices view via header action button
+    await user.click(screen.getByRole('button', { name: /Formal Notices & Responses/ }))
+    const filings = screen.getByRole('region', { name: 'Formal Notices & Responses' })
+    expect(within(filings).getByText('LOI-2026-000011')).toBeInTheDocument()
+
+    // Click Pinpoint Notice in Chat -> swaps body back to messages view!
+    await user.click(within(filings).getByRole('button', { name: 'Pinpoint Notice in Chat' }))
+
+    // Verify view is back to messages with pinpoint banner
+    expect(screen.getByLabelText('Message')).toBeInTheDocument()
+    expect(screen.getByText(/Pinpointing Formal Notice:/)).toBeInTheDocument()
+    expect(within(screen.getByText(/Pinpointing Formal Notice:/).parentElement!).getByText('LOI-2026-000011')).toBeInTheDocument()
+
+    // Type and send
+    await user.type(screen.getByLabelText('Message'), 'Please submit distributor receipt.')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(api.sendStoreMessage).toHaveBeenCalledWith(7, {
+      body: '[Ref: LOI-2026-000011] Please submit distributor receipt.',
+      attachment: undefined,
+    })
+
+    // Check clickable chip
+    const chip = await screen.findByRole('button', { name: /LOI-2026-000011/ })
+    expect(chip).toBeInTheDocument()
+    expect(screen.getByText('Please submit distributor receipt.', { selector: 'p' })).toBeInTheDocument()
+
+    // Clicking the chip in chat swaps body back to Formal Notices & Responses view!
+    await user.click(chip)
+    expect(screen.getByRole('region', { name: 'Formal Notices & Responses' })).toBeInTheDocument()
+  })
+
+  it('displays vendor response in filings view and allows pinpointing it', async () => {
+    api.getConversation.mockResolvedValue(thread({
+      notices: [
+        {
+          id: 11,
+          notice_type: 'LOI',
+          control_number: 'LOI-2026-000011',
+          status: 'response_received',
+          delivery_state: 'received',
+          preceding_notice_id: null,
+          created_at: '2026-09-27T00:00:00Z',
+          issued_at: '2026-09-27T02:00:00Z',
+          delivered_at: '2026-09-27T03:00:00Z',
+          due_date_timestamp: '2026-10-01T01:00:00Z',
+          response_received_at: '2026-09-29T02:00:00Z',
+          response_text: 'Wholesale prices rose from our supplier.',
+          response_reason_category: 'WHOLESALE_HIKE',
+          response_channel: 'portal',
+          closed_at: null,
+          cancelled_at: null,
+        },
+      ],
+    }))
+    const user = userEvent.setup()
+    render(<StoreCommunications />)
+    await user.click(await screen.findByRole('button', { name: /Antique Grocery/ }))
+
+    await user.click(screen.getByRole('button', { name: /Formal Notices & Responses/ }))
+    const filings = screen.getByRole('region', { name: 'Formal Notices & Responses' })
+    expect(within(filings).getByText('Establishment Response')).toBeInTheDocument()
+    expect(within(filings).getByText('Wholesale prices rose from our supplier.')).toBeInTheDocument()
+
+    // Pinpoint response in chat
+    await user.click(within(filings).getByRole('button', { name: 'Pinpoint Response in Chat' }))
+    expect(screen.getByLabelText('Message')).toBeInTheDocument()
+    expect(screen.getByText(/Pinpointing Vendor Response to:/)).toBeInTheDocument()
+  })
+
+  it('filters conversations by All, Unread, and With Letters', async () => {
+    const user = userEvent.setup()
+    render(<StoreCommunications />)
+
+    const list = await screen.findByRole('complementary', { name: 'Store conversations' })
+    expect(await within(list).findByRole('button', { name: /Antique Grocery/ })).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: /Old Store/ })).toBeInTheDocument()
+
+    // Filter to Unread
+    await user.click(within(list).getByRole('tab', { name: /Unread/ }))
+    expect(within(list).getByRole('button', { name: /Antique Grocery/ })).toBeInTheDocument()
+    expect(within(list).queryByRole('button', { name: /Old Store/ })).not.toBeInTheDocument()
+
+    // Filter to Letters
+    await user.click(within(list).getByRole('tab', { name: /^Letters/ }))
+    expect(within(list).getByRole('button', { name: /Antique Grocery/ })).toBeInTheDocument()
+    expect(within(list).queryByRole('button', { name: /Old Store/ })).not.toBeInTheDocument()
+
+    // Filter back to All
+    await user.click(within(list).getByRole('tab', { name: /All/ }))
+    expect(within(list).getByRole('button', { name: /Antique Grocery/ })).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: /Old Store/ })).toBeInTheDocument()
   })
 })

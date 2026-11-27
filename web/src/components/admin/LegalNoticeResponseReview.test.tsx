@@ -44,7 +44,7 @@ const detailRecord: LegalNoticeRecord = {
   policy: { status: 'LEGAL_POLICY_UNAVAILABLE', policy_version: null },
 }
 
-const complete = { case_reference: true, notice_type_and_basis: true, recipient_and_delivery: true, evidence_and_attachments: true, internal_justification: true }
+const complete = { case_reference: true, notice_type_and_basis: true, recipient_and_delivery: true, evidence_and_attachments: true }
 
 /** Serves one notice the way the API does: filtered by status, and cancelled once cancelLegalNotice runs. */
 const serveNotices = (notice: LegalNoticeRecord) => {
@@ -148,7 +148,7 @@ describe('Legal Actions vendor response review', () => {
     // Legal bases are exact permitted values, including ones that contain commas.
     await user.click(screen.getByRole('checkbox', { name: 'DAO No. 6, s. 2007' }))
     await user.selectOptions(screen.getByLabelText('Reason for issuance'), 'Prices above SRP')
-    await user.click(screen.getByRole('button', { name: /Save Draft/ }))
+    await user.click(screen.getByRole('button', { name: /Save Progress/ }))
     expect(adminApi.updateLegalNotice).toHaveBeenCalledWith(2, expect.objectContaining({ legal_bases: ['DAO No. 6, s. 2007'], reason: 'Prices above SRP' }))
   })
 
@@ -221,8 +221,8 @@ describe('Legal Actions vendor response review', () => {
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
-    await user.click(screen.getByRole('button', { name: 'Discard draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel Preparation' }))
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard draft' }))
 
     expect(adminApi.cancelLegalNotice).toHaveBeenCalledWith(3)
@@ -250,25 +250,23 @@ describe('Legal Actions vendor response review', () => {
     expect(screen.queryByRole('button', { name: 'Close notice' })).not.toBeInTheDocument()
   })
 
-  it('ticks recipient, delivery and justification as the evaluator types, before saving', async () => {
-    const draft = { ...detailRecord, status: 'draft', control_number: null, attachments: [], intended_delivery_method: null, internal_justification: null,
-      readiness: { case_reference: true, notice_type_and_basis: true, recipient_and_delivery: false, evidence_and_attachments: true, internal_justification: false },
+  it('ticks recipient and delivery method as the evaluator types, before saving', async () => {
+    const draft = { ...detailRecord, status: 'draft', control_number: null, attachments: [], intended_delivery_method: 'portal', internal_justification: null,
+      readiness: { case_reference: true, notice_type_and_basis: true, recipient_and_delivery: false, evidence_and_attachments: true },
       policy: { status: 'LEGAL_POLICY_AVAILABLE', policy_version: 'v', reasons: ['Prices above SRP'], legal_bases: ['RA 7581 (Price Act)'], required_fields: ['recipient_name', 'address', 'reason'] },
-      draft_payload: { reason: 'Prices above SRP', legal_bases: [], recipient_name: 'Maria Santos', address: 'San Angel' } } as unknown as LegalNoticeRecord
+      draft_payload: { reason: 'Prices above SRP', legal_bases: [], recipient_name: '', address: 'San Angel' } } as unknown as LegalNoticeRecord
     vi.mocked(adminApi.getLegalNotices).mockResolvedValue({ data: [draft], current_page: 1, last_page: 1, per_page: 20, total: 1, from: 1, to: 1 })
     vi.mocked(adminApi.getLegalNotice).mockResolvedValue(draft)
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     const checklist = screen.getByText('Checklist').nextElementSibling as HTMLElement
     expect(within(checklist).getByRole('button', { name: 'Recipient and delivery method' })).toBeInTheDocument()
-    expect(within(checklist).getByRole('button', { name: 'Internal justification' })).toBeInTheDocument()
     // LOI does not require a legal basis; the reason alone completes this item.
     expect(within(checklist).queryByRole('button', { name: 'Reason and legal basis' })).not.toBeInTheDocument()
 
-    await user.selectOptions(screen.getByLabelText('How the vendor receives it'), 'portal')
-    await user.type(screen.getByLabelText('Internal justification'), 'Rice observed above SRP.')
+    await user.type(screen.getByLabelText('Addressee (registered owner)'), 'Maria Santos')
 
     expect(within(checklist).queryByRole('button')).not.toBeInTheDocument()
     expect(within(checklist).getByText('Recipient and delivery method')).toBeInTheDocument()
@@ -284,7 +282,7 @@ describe('Legal Actions vendor response review', () => {
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     expect(screen.getByRole('button', { name: /Issue Notice/ })).toBeDisabled()
     expect(screen.getByText('Issuing needs a LOI signatory. Set the name in Settings → Legal Signatories.')).toBeInTheDocument()
   })
@@ -294,7 +292,7 @@ describe('Legal Actions vendor response review', () => {
     const listRow = { ...listRecord, id: 3, status: 'draft', control_number: null, monitoring_record_id: 14,
       source_snapshot: { items: [{ id: 9, commodity_name: 'Rice', observed_price: 62, reference_value: 50 }] },
       draft_payload: { recipient_name: 'Maria Santos', address: 'San Angel', legal_bases: [] } } as unknown as LegalNoticeRecord
-    const detail = { ...listRow, readiness: { ...complete, notice_type_and_basis: false, recipient_and_delivery: false, internal_justification: false }, attachments: [],
+    const detail = { ...listRow, readiness: { ...complete, notice_type_and_basis: false, recipient_and_delivery: false }, attachments: [],
       policy: { status: 'LEGAL_POLICY_AVAILABLE', policy_version: 'v', reasons: ['Prices above SRP'], legal_bases: ['RA 7581 (Price Act)'], required_fields: ['recipient_name', 'address', 'reason'] },
       signatory: { name: 'Atty. Ana Reyes', office: 'Provincial Director', has_signature: false } } as unknown as LegalNoticeRecord
     vi.mocked(adminApi.getLegalNotices).mockResolvedValue({ data: [listRow], current_page: 1, last_page: 1, per_page: 20, total: 1, from: 1, to: 1 })
@@ -303,7 +301,7 @@ describe('Legal Actions vendor response review', () => {
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     expect(adminApi.getLegalNotice).toHaveBeenCalledWith(3)
     const checklist = screen.getByText('Checklist').nextElementSibling as HTMLElement
     // Known from the list row itself, so never shown as undone while the detail loads.
@@ -311,10 +309,10 @@ describe('Legal Actions vendor response review', () => {
     expect(within(checklist).queryByRole('button', { name: 'Evidence' })).not.toBeInTheDocument()
 
     // Text typed before the detail arrives survives it.
-    await user.type(screen.getByLabelText('Internal justification'), 'Rice above SRP.')
+    await user.type(screen.getByLabelText('Position'), 'Branch Manager')
     await act(async () => { resolveDetail(detail) })
 
-    expect(screen.getByLabelText('Internal justification')).toHaveValue('Rice above SRP.')
+    expect(screen.getByLabelText('Position')).toHaveValue('Branch Manager')
     expect(screen.getByRole('option', { name: 'Prices above SRP' })).toBeInTheDocument()
     expect(screen.queryByText(/Issuing (is turned off|needs a)/)).not.toBeInTheDocument()
     expect(within(checklist).queryByRole('button', { name: 'Case reference' })).not.toBeInTheDocument()
@@ -332,7 +330,7 @@ describe('Legal Actions vendor response review', () => {
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     await user.click(screen.getByRole('checkbox', { name: 'RA 7581 (Price Act)' }))
     expect(screen.getByRole('button', { name: /Open Official Preview/ })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: /Open Official Preview/ }))
@@ -343,9 +341,9 @@ describe('Legal Actions vendor response review', () => {
   })
 
   it('points to the first missing checklist item instead of issuing', async () => {
-    const draft = { ...detailRecord, status: 'draft', control_number: null, readiness: { ...complete, internal_justification: false }, attachments: [], intended_delivery_method: 'portal',
+    const draft = { ...detailRecord, status: 'draft', control_number: null, readiness: { ...complete, recipient_and_delivery: false }, attachments: [], intended_delivery_method: 'portal',
       policy: { status: 'LEGAL_POLICY_AVAILABLE', policy_version: 'v', reasons: ['Prices above SRP'], legal_bases: [] },
-      draft_payload: { reason: 'Prices above SRP', legal_bases: [], recipient_name: 'Maria Santos', address: 'San Angel' } } as unknown as LegalNoticeRecord
+      draft_payload: { reason: 'Prices above SRP', legal_bases: [], recipient_name: '', address: 'San Angel' } } as unknown as LegalNoticeRecord
     vi.mocked(adminApi.getLegalNotices).mockResolvedValue({ data: [draft], current_page: 1, last_page: 1, per_page: 20, total: 1, from: 1, to: 1 })
     vi.mocked(adminApi.getLegalNotice).mockResolvedValue(draft)
     // scrollIntoView would also scroll the clipped shell and body, pushing the whole layout up; only the panel may scroll.
@@ -356,17 +354,17 @@ describe('Legal Actions vendor response review', () => {
     const panel = container.querySelector<HTMLElement>('.admin-panel')!
     panel.scrollBy = vi.fn()
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
-    expect(screen.getByText('Still needed: Internal justification.')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
+    expect(screen.getByText('Still needed: Recipient and delivery method.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Issue Notice/ }))
     expect(adminApi.issueLegalNotice).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Internal justification')).toHaveFocus()
+    expect(screen.getByLabelText('Addressee (registered owner)')).toHaveFocus()
     expect(panel.scrollBy).toHaveBeenCalledTimes(1)
 
-    screen.getByRole('button', { name: /Save Draft/ }).focus()
-    await user.click(screen.getByRole('button', { name: 'Internal justification' }))
-    expect(screen.getByLabelText('Internal justification')).toHaveFocus()
+    screen.getByRole('button', { name: /Save Progress/ }).focus()
+    await user.click(screen.getByRole('button', { name: 'Recipient and delivery method' }))
+    expect(screen.getByLabelText('Addressee (registered owner)')).toHaveFocus()
     expect(panel.scrollBy).toHaveBeenCalledTimes(2)
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
@@ -380,8 +378,8 @@ describe('Legal Actions vendor response review', () => {
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
-    await user.type(screen.getByLabelText('Internal justification'), 'x')
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
+    await user.type(screen.getByLabelText('Position'), 'x')
     await user.click(screen.getByRole('button', { name: /Action Queue/ }))
     const dialog = screen.getByRole('dialog', { name: 'Discard unsaved changes?' })
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
@@ -424,7 +422,7 @@ describe('Legal Actions vendor response review', () => {
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     expect(screen.getByText('Atty. Ana Reyes')).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: /Apply this official.s e-signature/ }))
     await user.click(screen.getByRole('button', { name: /Issue Notice/ }))
@@ -510,7 +508,7 @@ describe('Legal Actions vendor response review', () => {
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
 
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     expect(await screen.findByText('Too long for the printed form')).toBeInTheDocument()
     await user.clear(screen.getByLabelText('Addressee (registered owner)'))
     await user.type(screen.getByLabelText('Addressee (registered owner)'), 'N. Owner')

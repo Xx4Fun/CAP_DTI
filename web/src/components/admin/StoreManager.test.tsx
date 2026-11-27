@@ -76,7 +76,7 @@ describe('StoreManager GIS layers', () => {
     expect(chips()).toEqual(['All (4)', 'No findings (3)', 'Pending (0)', 'Findings (0)'])
     expect(api.get).toHaveBeenCalledWith('/admin/gis/monitoring', { params: { week: undefined, locations: undefined } })
     // Compliance does not depend on a week.
-    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Surveillance week' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Coverage' }))
     expect(chips()).toEqual(['All (4)', 'Monitored (1)', 'Not monitored (1)', 'Never monitored (1)', 'Inactive (1)'])
@@ -110,9 +110,9 @@ describe('StoreManager GIS layers', () => {
     await screen.findByText('All (4)')
     await user.click(screen.getByRole('button', { name: 'Coverage' }))
 
-    const slider = screen.getByRole('slider')
-    expect(slider).toHaveValue('2')
-    fireEvent.change(slider, { target: { value: '0' } })
+    const weekSelect = screen.getByRole('combobox', { name: 'Surveillance week' })
+    expect(weekSelect).toHaveValue('2026-09-28')
+    fireEvent.change(weekSelect, { target: { value: '2026-09-14' } })
 
     // Week B is selected but not loaded: the label and pins are still week A's.
     expect(screen.getByText('Week of Sep 28 – Oct 4, 2026')).toBeInTheDocument()
@@ -122,7 +122,7 @@ describe('StoreManager GIS layers', () => {
     expect(api.get).toHaveBeenLastCalledWith('/admin/gis/monitoring', { params: { week: '2026-09-14', locations: undefined } })
 
     // The user moves on to week C before B answers; C answers first, then B arrives late.
-    fireEvent.change(slider, { target: { value: '1' } })
+    fireEvent.change(weekSelect, { target: { value: '2026-09-21' } })
     await sent('2026-09-21')
     pending['2026-09-21'].resolve(payload('2026-09-21', [store(1, 'Alpha Mart', { has_prior_routine_visit: true })]))
     expect(await screen.findByText('Week of Sep 21 – Sep 27, 2026')).toBeInTheDocument()
@@ -191,7 +191,7 @@ describe('StoreManager GIS layers', () => {
     await user.selectOptions(commodity, 'sardines|155g')
     expect(screen.getByTestId('map')).toHaveTextContent('Alpha Mart | At or below reference | ₱50.00')
 
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '0' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Surveillance week' }), { target: { value: '2026-09-14' } })
     expect(await screen.findByText('Week of Sep 14 – Sep 20, 2026')).toBeInTheDocument()
 
     // Sardines stays selected and reads as missing; the map does not quietly switch to rice.
@@ -218,7 +218,7 @@ describe('StoreManager GIS layers', () => {
     await user.click(screen.getByRole('button', { name: 'Prices' }))
     expect(screen.getByRole('combobox', { name: 'Commodity' })).toHaveValue('rice|1kg')
 
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '0' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Surveillance week' }), { target: { value: '2026-09-14' } })
     expect(await screen.findByText('Week of Sep 14 – Sep 20, 2026')).toBeInTheDocument()
 
     expect(screen.getByRole('combobox', { name: 'Commodity' })).toHaveValue('rice|1kg')
@@ -320,4 +320,35 @@ describe('StoreManager GIS layers', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Loading visit locations')
     await sent('current+locations')
   })
-})
+
+  it('navigates surveillance cycles via the calendar date picker and stepper buttons', async () => {
+    vi.mocked(api.get).mockImplementation(async (_url, config) => ({
+      data: {
+        data: payload(config?.params?.week ?? '2026-09-28', [store(1, 'Alpha Mart', { has_prior_routine_visit: true })]),
+      },
+    }))
+    const user = userEvent.setup()
+    render(<StoreManager />)
+    await screen.findByText('All (1)')
+    await user.click(screen.getByRole('button', { name: 'Coverage' }))
+
+    // Initial week is 2026-09-28
+    const weekSelect = screen.getByRole('combobox', { name: 'Surveillance week' })
+    expect(weekSelect).toHaveValue('2026-09-28')
+
+    // Step backward to previous week
+    const prevBtn = screen.getByRole('button', { name: 'Previous week' })
+    await user.click(prevBtn)
+    expect(await screen.findByText('Week of Sep 21 – Sep 27, 2026')).toBeInTheDocument()
+
+    // Step forward to next week
+    const nextBtn = screen.getByRole('button', { name: 'Next week' })
+    await user.click(nextBtn)
+    expect(await screen.findByText('Week of Sep 28 – Oct 4, 2026')).toBeInTheDocument()
+
+    // Pick a date in the middle of a week using calendar picker (e.g. Wednesday 2026-09-16 -> snaps to 2026-09-14)
+    const dateInput = screen.getByLabelText('Jump to date')
+    fireEvent.change(dateInput, { target: { value: '2026-09-16' } })
+    expect(await screen.findByText('Week of Sep 14 – Sep 20, 2026')).toBeInTheDocument()
+  })
+});

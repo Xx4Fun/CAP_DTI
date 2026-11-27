@@ -10,9 +10,9 @@ import {
   LayoutDashboard,
   LogOut,
   MapPin,
-  Radar,
   Menu,
   MessageSquare,
+  Radar,
   Receipt,
   Scale,
   ScrollText,
@@ -98,7 +98,7 @@ const panels: Record<ModuleId, { title: string; description: string; component: 
   field_monitoring: { title: 'Field Monitoring', description: 'Review accepted officer visits and their validation evidence.', component: FieldMonitoringPanel },
   establishments_access: { title: 'User Management', description: 'Manage vendor and DTI Field Monitoring accounts, credentials, and access status.', component: EstablishmentsAccessPanel },
   gis_monitoring: { title: 'GIS Monitoring', description: 'Map establishments by compliance, weekly coverage, commodity prices, and visit location.', component: StoreMonitoringPanel },
-  anomaly_detection: { title: 'Anomaly Detection', description: 'Evaluate field and consumer price anomalies using statistical outliers, 30-day velocity, cross-source divergence, and GIS clusters.', component: AnomalyDetectionPanel },
+  anomaly_detection: { title: 'Anomaly Detection', description: 'Read-only statistical log of field and consumer price anomalies, 30-day velocity, cross-source divergence, and GIS clusters.', component: AnomalyDetectionPanel },
   communications: { title: 'Store Communications', description: 'Message linked vendors and follow each store’s LOI/SCO notices in one thread.', component: CommunicationsPanel },
   price_regulation: { title: 'Price Regulation', description: 'Preview and append dated SRP versions. Existing versions remain unchanged.', component: SrpManagementPanel },
   legal_actions: { title: 'Legal Actions', description: 'Prepare regulatory notices under the currently configured policy safeguards.', component: LegalDraftPanel },
@@ -266,7 +266,7 @@ export function AdminShell({ user, onLogout }: { user: AdminUser; onLogout?: () 
             title={isCollapsed ? 'Expand Sidebar' : undefined}
           >
             <div className="dti-seal-logo" title="Department of Trade and Industry">
-              <img src="/branding/dti-logo.svg" alt="Department of Trade and Industry Logo" className="dti-official-logo" />
+              <img src="/branding/dti-logo.png" alt="Department of Trade and Industry Logo" className="dti-official-logo" />
             </div>
             {!isCollapsed && (
               <div className="brand-text">

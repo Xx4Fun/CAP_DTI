@@ -1,6 +1,6 @@
 import api from './api'
-import { cached } from './responseCache'
-import type { AdminOverviewRecord, AuditRecord, ConsumerReportFilter, ConsumerReportRecord, LegalSignatoryRecord, ConversationSummary, ConversationThread, StoreMessageRecord, FieldVerificationRequestActionRecord, FieldVerificationRequestPage, GisMonitoringPayload, LegalNoticePage, LegalNoticeRecord, LegalNoticeOutcome, ItemDecision, ManagedUserPage, ManagedUserRecord, ManagedUserRole, MonitoringEstablishmentProfile, MonitoringFindingsPage, MonitoringMatrixData, MonitoringPeriodFilter, MonitoringPeriodPreset, MonitoringPriceHistoryPage, MonitoringRecordPage, MonitoringRecordRecord, MonitoringWorkspace, ReceiptEvidenceManifest, RegulatoryEmergencyRecord, RegulatoryEmergencySummary, SrpRecord, StoreRecord, VendorInvitationRecord, AnomalyDismissOutcome, AnomalyPage, AnomalyScanRunRecord, AnomalySeverity, AnomalySignalDetailPayload, AnomalySignalRecord, AnomalySourceChannel, AnomalySummaryMetrics, AnomalyTriageStatus} from '../types/admin'
+import { cached, clearResponseCache } from './responseCache'
+import type { AdminOverviewRecord, AnomalyDismissOutcome, AnomalyPage, AnomalyScanRunRecord, AnomalySeverity, AnomalySignalDetailPayload, AnomalySignalRecord, AnomalySourceChannel, AnomalySummaryMetrics, AnomalyTriageStatus, AuditRecord, ConsumerReportFilter, ConsumerReportRecord, LegalSignatoryRecord, ConversationSummary, ConversationThread, StoreMessageRecord, FieldVerificationRequestActionRecord, FieldVerificationRequestPage, GisMonitoringPayload, LegalNoticePage, LegalNoticeRecord, LegalNoticeOutcome, ItemDecision, ManagedUserPage, ManagedUserRecord, ManagedUserRole, MonitoringEstablishmentProfile, MonitoringFindingsPage, MonitoringImportCatalog, MonitoringImportRequestPayload, MonitoringImportResultSummary, MonitoringMatrixData, MonitoringPeriodFilter, MonitoringPeriodPreset, MonitoringPriceHistoryPage, MonitoringRecordPage, MonitoringRecordRecord, MonitoringWorkspace, ReceiptEvidenceManifest, RegulatoryEmergencyRecord, RegulatoryEmergencySummary, SrpRecord, StoreRecord, VendorInvitationRecord, VendorRegistrationRecord } from '../types/admin'
 import type { BatchSrpUpdatePayload, CreateSrpPayload, ManagedSrpRecord, SrpListFilters, SrpPage, SrpRevisionPayload, SrpRevisionPreview, UpdateSrpMetadataPayload } from '../types/adminSrp'
 
 const data = <T>(response: { data: { data: T } }): T => response.data.data
@@ -15,6 +15,13 @@ export const adminApi = {
   },
   async getMonitoringExportMatrix(filters: { search?: string; period?: MonitoringPeriodPreset; date_from?: string; date_to?: string } = {}): Promise<MonitoringMatrixData> {
     return data(await api.get('/admin/monitoring-records-matrix', { params: filters }))
+  },
+  async getMonitoringImportCatalog(): Promise<MonitoringImportCatalog> {
+    return data(await api.get('/admin/monitoring-records-import/catalog'))
+  },
+  async importMonitoringRecords(payload: MonitoringImportRequestPayload): Promise<MonitoringImportResultSummary> {
+    clearResponseCache()
+    return data(await api.post('/admin/monitoring-records-import', payload))
   },
   async getMonitoringRecord(id: number): Promise<MonitoringRecordRecord> {
     return data(await api.get(`/admin/monitoring-records/${id}`))
@@ -106,6 +113,35 @@ export const adminApi = {
   },
   async cancelVendorInvitation(id: number): Promise<VendorInvitationRecord> {
     return data(await api.post(`/admin/invitations/${id}/cancel`))
+  },
+  async getVendorRegistrations(status: 'pending' | 'rejected' | 'approved' | 'all' = 'pending'): Promise<VendorRegistrationRecord[]> {
+    return data(await api.get('/admin/vendor-registrations', { params: { status } }))
+  },
+  async approveVendorRegistration(
+    id: number,
+    payload: {
+      mode: 'create_new' | 'link_existing'
+      store_id?: number
+      existing_store_id?: number
+      update_store_details?: boolean
+      update_existing_store?: boolean
+    },
+  ): Promise<{ registration: VendorRegistrationRecord; store: StoreRecord }> {
+    const body = {
+      mode: payload.mode,
+      existing_store_id: payload.existing_store_id ?? payload.store_id,
+      update_existing_store: payload.update_existing_store ?? payload.update_store_details ?? true,
+    }
+    const response = await api.post(`/admin/vendor-registrations/${id}/approve`, body)
+    clearResponseCache()
+    const responseData = response.data?.data ?? response.data
+    return {
+      registration: responseData?.registration ?? responseData,
+      store: responseData?.store ?? response.data?.store,
+    }
+  },
+  async rejectVendorRegistration(id: number, reason: string): Promise<VendorRegistrationRecord> {
+    return data(await api.post(`/admin/vendor-registrations/${id}/reject`, { reason }))
   },
   async unlinkStoreVendor(storeId: number): Promise<StoreRecord> {
     return data(await api.patch(`/admin/stores/${storeId}`, { vendor_user_id: null }))

@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity, AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
-  Clock, Eye, MapPin, Radar, RefreshCw, Scale, Search, ShieldAlert, SlidersHorizontal,
-  TrendingUp, UserCheck, X, XCircle,
+  Eye, Search, SlidersHorizontal, TrendingUp, X,
 } from 'lucide-react'
 import {
   Chart as ChartJS,
@@ -15,17 +14,15 @@ import {
   Legend,
 } from 'chart.js'
 import { Line, Bar } from 'react-chartjs-2'
-import { toast } from 'sonner'
 import { adminApi } from '../../services/adminApi'
 import type {
-  AnomalyDismissOutcome, AnomalySeverity, AnomalySignalDetailPayload, AnomalySignalRecord,
-  AnomalySourceChannel, AnomalySummaryMetrics, AnomalyTriageStatus, ManagedUserRecord,
+  AnomalySeverity, AnomalySignalDetailPayload, AnomalySignalRecord,
+  AnomalySourceChannel, AnomalySummaryMetrics,
 } from '../../types/admin'
 import type { NavigateTo } from './AdminShell'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend)
 
-type TriageFilter = 'active' | 'all' | AnomalyTriageStatus
 type SeverityFilter = 'all' | 'priority' | AnomalySeverity
 type PeriodFilter = 'all' | '7d' | '30d' | '90d'
 type DeduplicateFilter = 'none' | 'latest_item'
@@ -36,7 +33,7 @@ const SIGNAL_LABELS: Record<string, string> = {
   PREVIOUS_VISIT_SPIKE: 'Previous-Visit Spike (>10%)',
   CREEPING_30D_VELOCITY: '30-Day Cumulative Creep',
   EWMA_VOLATILITY_BREAK: 'EWMA 2σ Volatility Break',
-  PEER_MAD_OUTLIER: 'Peer MAD Outlier (Z-Score)',
+  PEER_MAD_OUTLIER: 'Above San Jose Median',
   CROSS_SOURCE_CORROBORATED: 'Field + Consumer Corroborated',
   SHELF_VS_POS_DIVERGENCE: 'Shelf vs. POS Receipt Gap',
   CONSUMER_UNVERIFIED_STORE_SURGE: 'Multi-Receipt Store Alert',
@@ -53,21 +50,66 @@ const CHANNEL_LABELS: Record<AnomalySourceChannel, string> = {
   telemetry: 'GPS Telemetry',
 }
 
-const TRIAGE_LABELS: Record<AnomalyTriageStatus, string> = {
-  open: 'Needs Review',
-  under_review: 'Under Review',
-  verification_dispatched: 'Verification Sent',
-  escalated_legal: 'Escalated to Legal',
-  dismissed: 'Dismissed',
+const getCategoryMeta = (code: string): { key: string; label: string } => {
+  if (code === 'EMERGENCY_CEILING_BREACH' || code === 'SRP_BREACH') {
+    return { key: 'statutory', label: 'Price Act & Statutory Breach' }
+  }
+  if (code === 'CREEPING_30D_VELOCITY' || code === 'PREVIOUS_VISIT_SPIKE' || code === 'EWMA_VOLATILITY_BREAK') {
+    return { key: 'temporal', label: 'Longitudinal Price Variance' }
+  }
+  if (code === 'PEER_MAD_OUTLIER') {
+    return { key: 'market', label: 'Municipal Market Comparison' }
+  }
+  return { key: 'integrity', label: 'Cross-Source & Integrity' }
 }
 
-const DISMISS_OUTCOMES: Array<{ value: AnomalyDismissOutcome; label: string }> = [
-  { value: 'legitimate_market_adjustment', label: 'Legitimate Supplier / Market Adjustment' },
-  { value: 'packaging_unit_mismatch', label: 'Packaging / Unit Variant Difference' },
-  { value: 'false_positive_ocr', label: 'False Positive / OCR Artifact' },
-  { value: 'resolved_superseded', label: 'Superseded by Newer Inspection' },
-  { value: 'other', label: 'Other Validated Reason' },
-]
+const humanizeFindingTitle = (code: string, fallback: string): string => {
+  if (code === 'PEER_MAD_OUTLIER') return 'Priced Above San Jose Store Median'
+  if (code === 'EWMA_VOLATILITY_BREAK') return "Above Store's Historical Price Ceiling"
+  if (code === 'SRP_BREACH') return 'Above Official SRP Baseline'
+  if (code === 'EMERGENCY_CEILING_BREACH') return 'Above Price Freeze Ceiling'
+  if (code === 'CREEPING_30D_VELOCITY') return '30-Day Cumulative Price Creep (R.A. 7581 Sec. 5(2))'
+  if (code === 'PREVIOUS_VISIT_SPIKE') return 'Single-Visit Sharp Price Spike (>10%)'
+  if (code === 'SHELF_VS_POS_DIVERGENCE') return 'Shelf-Tag vs. POS Receipt Discrepancy'
+  if (code === 'SYSTEMIC_BASKET_BREADTH') return 'Systemic Basket-Wide Overpricing'
+  if (code === 'TELEMETRY_GPS_DRIFT') return 'Inspection GPS Location Drift (>150m)'
+  if (code === 'CROSS_SOURCE_CORROBORATED') return 'Corroborated by Field & Consumer Evidence'
+  if (code === 'SPATIAL_CLUSTER_SURGE') return 'Localized Spatial Surge Cluster (1km)'
+  if (code === 'CONSUMER_UNVERIFIED_STORE_SURGE') return 'Multi-Receipt Alert on Unmonitored Store'
+  return fallback
+}
+
+const humanizeFindingDetail = (
+  comp: { code: string; detail: string },
+  signal: AnomalySignalRecord
+): string => {
+  if (comp.code === 'PEER_MAD_OUTLIER') {
+    const observed = signal.observed_price
+    const median = signal.peer_median_price
+    const z = signal.modified_z_score
+    if (observed != null && median != null && observed > median) {
+      const diff = observed - median
+      const diffPct = (diff / median) * 100
+      return `Store is charging ₱${diff.toFixed(2)} more (+${diffPct.toFixed(1)}%) than other stores in San Jose (town median: ₱${median.toFixed(2)}). This indicates an isolated price markup compared to local competitors${z != null ? ` (Z = ${z.toFixed(2)})` : ''}.`
+    }
+  }
+
+  if (comp.code === 'EWMA_VOLATILITY_BREAK') {
+    const match = comp.detail.match(/₱([\d,.]+)/)
+    const ceilingPrice = match ? match[1] : null
+    const observed = signal.observed_price
+    if (observed != null && ceilingPrice != null) {
+      const ceilingNum = parseFloat(ceilingPrice.replace(/,/g, ''))
+      const diff = observed - ceilingNum
+      if (diff > 0) {
+        return `Store price (₱${observed.toFixed(2)}) rose +₱${diff.toFixed(2)} above its 60-day historical ceiling (₱${ceilingNum.toFixed(2)}), showing an unusual price jump compared to this store's normal pricing pattern.`
+      }
+    }
+    return `Store price rose above its 60-day historical price ceiling${ceilingPrice ? ` (₱${ceilingPrice})` : ''}, showing an unusual price jump for this store.`
+  }
+
+  return comp.detail
+}
 
 const money = (value?: number | null) => value == null ? '—' : `₱${Number(value).toFixed(2)}`
 const formatDateTime = (value?: string | null) => value
@@ -79,15 +121,13 @@ const formatShortDate = (value?: string | null) => value
 const messageOf = (err: unknown, fallback: string) =>
   (err as { response?: { data?: { message?: string } } }).response?.data?.message || fallback
 
-export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ onNavigate }) => {
+export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = () => {
   const [signals, setSignals] = useState<AnomalySignalRecord[]>([])
   const [summary, setSummary] = useState<AnomalySummaryMetrics | null>(null)
   const [pageMeta, setPageMeta] = useState({ current_page: 1, last_page: 1, per_page: 10, total: 0, from: null as number | null, to: null as number | null })
   const [loading, setLoading] = useState(true)
-  const [scanning, setScanning] = useState(false)
   const [error, setError] = useState('')
 
-  const [triageFilter, setTriageFilter] = useState<TriageFilter>('active')
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('priority')
   const [channelFilter, setChannelFilter] = useState<'all' | AnomalySourceChannel>('all')
   const [detectorFilter, setDetectorFilter] = useState('all')
@@ -101,16 +141,6 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
   const [detail, setDetail] = useState<AnomalySignalDetailPayload | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
-
-  // Triage actions state inside detail inspector
-  const [officers, setOfficers] = useState<ManagedUserRecord[]>([])
-  const [dispatchOpen, setDispatchOpen] = useState(false)
-  const [selectedOfficerId, setSelectedOfficerId] = useState('')
-  const [dispatchReason, setDispatchReason] = useState('')
-  const [dismissOpen, setDismissOpen] = useState(false)
-  const [dismissOutcome, setDismissOutcome] = useState<AnomalyDismissOutcome>('legitimate_market_adjustment')
-  const [dismissNotes, setDismissNotes] = useState('')
-  const [actionBusy, setActionBusy] = useState(false)
 
   const listReqRef = useRef(0)
   const detailReqRef = useRef(0)
@@ -129,7 +159,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
     setError('')
     try {
       const response = await adminApi.getAnomalies({
-        triage_status: triageFilter,
+        triage_status: 'all',
         severity: severityFilter,
         source_channel: channelFilter,
         signal_type: detectorFilter === 'all' ? undefined : detectorFilter,
@@ -155,7 +185,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
     } finally {
       if (reqId === listReqRef.current) setLoading(false)
     }
-  }, [triageFilter, severityFilter, channelFilter, detectorFilter, periodFilter, deduplicateMode, debouncedSearch, page])
+  }, [severityFilter, channelFilter, detectorFilter, periodFilter, deduplicateMode, debouncedSearch, page])
 
   useEffect(() => {
     void loadQueue()
@@ -165,108 +195,16 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
     const reqId = ++detailReqRef.current
     setDetailLoading(true)
     setDetailError('')
-    setDispatchOpen(false)
-    setDismissOpen(false)
     try {
       const payload = await adminApi.getAnomalyDetail(signalId)
       if (reqId !== detailReqRef.current) return
       setDetail(payload)
-      setDispatchReason(payload.signal.summary_reason || 'Inspect commodity pricing against DTI reference.')
     } catch (err) {
       if (reqId === detailReqRef.current) setDetailError(messageOf(err, 'Could not load signal breakdown.'))
     } finally {
       if (reqId === detailReqRef.current) setDetailLoading(false)
     }
   }, [])
-
-  useEffect(() => {
-    if (!dispatchOpen || officers.length > 0) return
-    void adminApi.getManagedUsers({ role: 'field_officer', status: 'active', per_page: 50 })
-      .then((res) => setOfficers(res.records))
-      .catch(() => {})
-  }, [dispatchOpen, officers.length])
-
-  const handleRunScan = async () => {
-    setScanning(true)
-    setError('')
-    try {
-      const res = await adminApi.runAnomalyScan(60)
-      setSummary(res.summary)
-      toast.success(`Scan finished in ${res.data.duration_ms} ms (${res.data.signals_created} new, ${res.data.clusters_detected} cluster${res.data.clusters_detected === 1 ? '' : 's'})`)
-      await loadQueue()
-    } catch (err) {
-      const msg = messageOf(err, 'Anomaly scan could not complete.')
-      setError(msg)
-      toast.error(msg)
-    } finally {
-      setScanning(false)
-    }
-  }
-
-  const handleDispatchVerification = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!detail || !selectedOfficerId) return
-    setActionBusy(true)
-    try {
-      await adminApi.dispatchAnomalyVerification(detail.signal.id, {
-        field_officer_id: Number(selectedOfficerId),
-        reason: dispatchReason.trim(),
-      })
-      toast.success('Field verification request dispatched to officer.')
-      setDispatchOpen(false)
-      await openDetail(detail.signal.id)
-      await loadQueue()
-    } catch (err) {
-      toast.error(messageOf(err, 'Failed to dispatch field verification.'))
-    } finally {
-      setActionBusy(false)
-    }
-  }
-
-  const handleDismiss = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!detail || !dismissNotes.trim()) return
-    setActionBusy(true)
-    try {
-      await adminApi.triageAnomaly(detail.signal.id, {
-        action: 'dismiss',
-        triage_outcome: dismissOutcome,
-        notes: dismissNotes.trim(),
-      })
-      toast.success('Signal dismissed with feedback recorded.')
-      setDismissOpen(false)
-      setDismissNotes('')
-      await openDetail(detail.signal.id)
-      await loadQueue()
-    } catch (err) {
-      toast.error(messageOf(err, 'Failed to dismiss signal.'))
-    } finally {
-      setActionBusy(false)
-    }
-  }
-
-  const handleEscalateLegal = async () => {
-    if (!detail) return
-    setActionBusy(true)
-    try {
-      await adminApi.escalateAnomalyLegal(detail.signal.id)
-      toast.success('Signal marked as escalated for legal review.')
-      if (detail.signal.monitoring_record_id && onNavigate) {
-        onNavigate('legal_actions', { source_record: detail.signal.monitoring_record_id })
-        return
-      }
-      if (detail.signal.consumer_report_id && onNavigate) {
-        onNavigate('consumer_reports', { report: detail.signal.consumer_report_id })
-        return
-      }
-      await openDetail(detail.signal.id)
-      await loadQueue()
-    } catch (err) {
-      toast.error(messageOf(err, 'Failed to escalate signal.'))
-    } finally {
-      setActionBusy(false)
-    }
-  }
 
   if (detail || detailLoading) {
     return (
@@ -283,20 +221,10 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
               }}
             >
               <ArrowLeft size={17} aria-hidden="true" />
-              Back to Anomaly Queue
+              Back to Anomaly Log
             </button>
             <h2>{detail ? `Signal #${detail.signal.id} · ${detail.signal.store?.store_name || 'Cluster Alert'}` : 'Loading signal...'}</h2>
           </div>
-          {detail && (
-            <div className="anomaly-header-pills">
-              <span className={`anomaly-risk-pill severity-${detail.signal.severity}`}>
-                Risk Score {detail.signal.risk_score}/100 · {detail.signal.severity.toUpperCase()}
-              </span>
-              <span className={`anomaly-triage-pill status-${detail.signal.triage_status}`}>
-                {TRIAGE_LABELS[detail.signal.triage_status]}
-              </span>
-            </div>
-          )}
         </header>
 
         {detailError && <div className="admin-feedback error" role="alert">{detailError}</div>}
@@ -306,24 +234,18 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
         ) : detail && (
           <div className="anomaly-detail-grid">
             <div className="anomaly-detail-main">
-              {/* Safeguard Banner */}
-              <div className="anomaly-safeguard-banner" role="note">
-                <ShieldAlert size={18} aria-hidden="true" />
-                <div>
-                  <strong>R.A. 7581 Decision-Support Notice:</strong> This anomaly score combines statistical peer outliers (Modified Z-Score), 30-day historical velocity, and cross-source checks for triage prioritization. It does not constitute a formal legal finding.
-                </div>
-              </div>
-
               {/* Telemetry Metrics Strip */}
               <section className="anomaly-card">
                 <div className="anomaly-card-head">
                   <div>
-                    <span className="anomaly-eyebrow">{CHANNEL_LABELS[detail.signal.source_channel]}</span>
+                    <span className="anomaly-eyebrow">
+                      {CHANNEL_LABELS[detail.signal.source_channel]}
+                      {detail.signal.consumer_report?.report_reference ? ` · ${detail.signal.consumer_report.report_reference}` : ''}
+                    </span>
                     <h3>{detail.signal.commodity_name || 'Commodity'}{detail.signal.unit ? ` (${detail.signal.unit})` : ''}</h3>
                   </div>
                   <span className="anomaly-date-chip">Observed {formatDateTime(detail.signal.observed_at)}</span>
                 </div>
-                <p className="anomaly-summary-copy">{detail.signal.summary_reason}</p>
 
                 <dl className="anomaly-metrics-strip">
                   <div>
@@ -346,37 +268,48 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                     </dd>
                   </div>
                   <div>
-                    <dt>Peer Median (MAD Z)</dt>
+                    <dt>San Jose Store Median</dt>
                     <dd>
                       {money(detail.signal.peer_median_price)}
-                      {detail.signal.modified_z_score != null && (
-                        <small> (M = {detail.signal.modified_z_score.toFixed(2)})</small>
+                      {detail.signal.observed_price != null && detail.signal.peer_median_price != null && detail.signal.observed_price > detail.signal.peer_median_price && (
+                        <small className="text-danger">
+                          {' '}(+{money(detail.signal.observed_price - detail.signal.peer_median_price)} vs peers)
+                        </small>
                       )}
                     </dd>
                   </div>
                 </dl>
               </section>
 
-              {/* Explainable Risk Score Breakdown */}
+              {/* Triggered Regulatory & Statistical Findings */}
               <section className="anomaly-card">
                 <div className="anomaly-card-head">
-                  <h3>Explainable Risk Breakdown</h3>
-                  <strong>Total: {detail.signal.risk_score} / 100</strong>
+                  <div>
+                    <h3>Triggered Regulatory &amp; Statistical Findings</h3>
+                    <small className="anomaly-findings-count">
+                      {detail.signal.evidence_breakdown_json.score_components?.length ?? 0} evidence signal{(detail.signal.evidence_breakdown_json.score_components?.length ?? 0) === 1 ? '' : 's'} flagged
+                    </small>
+                  </div>
+                  <span className={`anomaly-severity-chip severity-${detail.signal.severity}`}>
+                    {detail.signal.severity.toUpperCase()} PRIORITY
+                  </span>
                 </div>
-                <ul className="anomaly-breakdown-list">
-                  {(detail.signal.evidence_breakdown_json.score_components ?? []).map((comp) => (
-                    <li key={comp.code} className="anomaly-breakdown-item">
-                      <div className="anomaly-breakdown-meta">
-                        <strong>{comp.label}</strong>
-                        <span className="anomaly-points-badge">+{comp.points} pts</span>
-                      </div>
-                      <p>{comp.detail}</p>
-                      <div className="anomaly-score-bar-track" aria-hidden="true">
-                        <div className="anomaly-score-bar-fill" style={{ width: `${Math.min(100, comp.points)}%` }} />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <div className="anomaly-findings-grid">
+                  {(detail.signal.evidence_breakdown_json.score_components ?? []).map((comp) => {
+                    const cat = getCategoryMeta(comp.code)
+                    return (
+                      <article key={comp.code} className="anomaly-finding-card">
+                        <div className="anomaly-finding-header">
+                          <span className="anomaly-finding-tag">{cat.label}</span>
+                          <h4>{humanizeFindingTitle(comp.code, comp.label)}</h4>
+                        </div>
+                        <p className="anomaly-finding-detail">
+                          {humanizeFindingDetail(comp, detail.signal)}
+                        </p>
+                      </article>
+                    )
+                  })}
+                </div>
               </section>
 
               {/* Charts: Store History & Municipal Peer Distribution */}
@@ -454,173 +387,26 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                 </section>
               </div>
             </div>
-
-            {/* Right Sidebar: Cross-Source Evidence & Human-in-the-Loop Triage */}
-            <aside className="anomaly-detail-aside" aria-label="Evaluator triage actions">
-              <section className="anomaly-card">
-                <h3>Source Evidence &amp; Links</h3>
-                <div className="anomaly-links-stack">
-                  {detail.signal.monitoring_record_id && onNavigate && (
-                    <button
-                      type="button"
-                      className="admin-button secondary"
-                      onClick={() => onNavigate('field_monitoring', { record: detail.signal.monitoring_record_id! })}
-                    >
-                      <Eye size={16} aria-hidden="true" />
-                      View Field Visit #{detail.signal.monitoring_record_id}
-                    </button>
-                  )}
-                  {detail.signal.consumer_report_id && onNavigate && (
-                    <button
-                      type="button"
-                      className="admin-button secondary"
-                      onClick={() => onNavigate('consumer_reports', { report: detail.signal.consumer_report_id! })}
-                    >
-                      <Eye size={16} aria-hidden="true" />
-                      Inspect Receipt {detail.signal.consumer_report?.report_reference || `#${detail.signal.consumer_report_id}`}
-                    </button>
-                  )}
-                  {onNavigate && (
-                    <button
-                      type="button"
-                      className="admin-button secondary"
-                      onClick={() => onNavigate('gis_monitoring')}
-                    >
-                      <MapPin size={16} aria-hidden="true" />
-                      Open GIS Monitoring Map
-                    </button>
-                  )}
-                </div>
-              </section>
-
-              <section className="anomaly-card">
-                <h3>Human-in-the-Loop Triage</h3>
-                {detail.signal.triaged_at && (
-                  <div className="anomaly-triage-record">
-                    <strong>Current Status: {TRIAGE_LABELS[detail.signal.triage_status]}</strong>
-                    <span>By {detail.signal.triager?.name || 'DTI Evaluator'} on {formatDateTime(detail.signal.triaged_at)}</span>
-                    {detail.signal.triage_notes && <p>“{detail.signal.triage_notes}”</p>}
-                  </div>
-                )}
-
-                <div className="anomaly-action-buttons">
-                  {detail.signal.store_id && (
-                    <button
-                      type="button"
-                      className="admin-button primary"
-                      disabled={actionBusy}
-                      onClick={() => { setDispatchOpen((v) => !v); setDismissOpen(false) }}
-                    >
-                      <UserCheck size={16} aria-hidden="true" />
-                      Dispatch Field Verification
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    className="admin-button secondary"
-                    disabled={actionBusy}
-                    onClick={handleEscalateLegal}
-                  >
-                    <Scale size={16} aria-hidden="true" />
-                    {detail.signal.monitoring_record_id ? 'Escalate to Legal Actions' : 'Mark Escalated for Review'}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="admin-button secondary"
-                    disabled={actionBusy}
-                    onClick={() => { setDismissOpen((v) => !v); setDispatchOpen(false) }}
-                  >
-                    <XCircle size={16} aria-hidden="true" />
-                    Dismiss as False Positive
-                  </button>
-                </div>
-
-                {dispatchOpen && (
-                  <form className="anomaly-triage-form" onSubmit={handleDispatchVerification}>
-                    <label>
-                      Assign Field Officer
-                      <select
-                        required
-                        aria-label="Assign Field Officer"
-                        value={selectedOfficerId}
-                        onChange={(e) => setSelectedOfficerId(e.target.value)}
-                      >
-                        <option value="">Select active field officer</option>
-                        {officers.map((off) => (
-                          <option key={off.id} value={off.id}>{off.name} ({off.email})</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Directive Reason
-                      <textarea
-                        required
-                        rows={3}
-                        aria-label="Directive Reason"
-                        value={dispatchReason}
-                        onChange={(e) => setDispatchReason(e.target.value)}
-                      />
-                    </label>
-                    <button type="submit" className="admin-button primary" disabled={actionBusy}>
-                      {actionBusy ? 'Dispatching...' : 'Confirm Dispatch'}
-                    </button>
-                  </form>
-                )}
-
-                {dismissOpen && (
-                  <form className="anomaly-triage-form" onSubmit={handleDismiss}>
-                    <label>
-                      Feedback Category
-                      <select
-                        aria-label="Feedback Category"
-                        value={dismissOutcome}
-                        onChange={(e) => setDismissOutcome(e.target.value as AnomalyDismissOutcome)}
-                      >
-                        {DISMISS_OUTCOMES.map((opt) => (
-                          <option key={opt.value} value={opt.value}>{opt.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Justification Note
-                      <textarea
-                        required
-                        rows={3}
-                        aria-label="Justification Note"
-                        placeholder="Explain why this statistical signal does not require enforcement action..."
-                        value={dismissNotes}
-                        onChange={(e) => setDismissNotes(e.target.value)}
-                      />
-                    </label>
-                    <button type="submit" className="admin-button secondary" disabled={actionBusy}>
-                      {actionBusy ? 'Saving...' : 'Confirm Dismissal'}
-                    </button>
-                  </form>
-                )}
-              </section>
-            </aside>
           </div>
         )}
       </div>
     )
   }
 
-  const precisionPct = summary?.precision_metrics.actionable_precision_percent
+  const totalScanned = summary?.last_scan
+    ? summary.last_scan.scanned_field_items + summary.last_scan.scanned_consumer_items
+    : null
   const topStore = summary?.top_stores?.[0]
   const priorityCount = summary ? (summary.priority_count ?? (summary.critical_count + summary.high_count)) : null
   const advancedFilterCount = Number(deduplicateMode !== 'latest_item')
     + Number(detectorFilter !== 'all')
     + Number(channelFilter !== 'all')
     + Number(periodFilter !== 'all')
-  const isCustomFilter = triageFilter !== 'active'
-    || severityFilter !== 'priority'
+  const isCustomFilter = severityFilter !== 'priority'
     || advancedFilterCount > 0
     || Boolean(debouncedSearch)
 
   const handleResetFilters = () => {
-    setTriageFilter('active')
     setSeverityFilter('priority')
     setDeduplicateMode('latest_item')
     setDetectorFilter('all')
@@ -633,32 +419,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
 
   return (
     <div className="admin-panel-container anomaly-workspace">
-      {/* Live Scan Status Strip */}
-      <div className="field-monitor-sync-strip">
-        <div className="sync-strip-indicator">
-          <span className="sync-live-dot" aria-hidden="true" />
-          <span className="sync-strip-title">Market Anomaly Screening</span>
-        </div>
-        <div className="anomaly-scan-controls">
-          <span className="sync-strip-timestamp" title={summary?.last_scan ? `Completed in ${summary.last_scan.duration_ms} ms` : undefined}>
-            <Clock size={14} aria-hidden="true" />
-            {summary?.last_scan
-              ? <>Last checked: <strong>{formatDateTime(summary.last_scan.created_at)}</strong></>
-              : 'No scan recorded yet'}
-          </span>
-          <button
-            type="button"
-            className="admin-button primary"
-            onClick={handleRunScan}
-            disabled={scanning}
-          >
-            {scanning ? <RefreshCw size={15} className="spin-icon" aria-hidden="true" /> : <Radar size={15} aria-hidden="true" />}
-            <span>{scanning ? 'Scanning Market...' : 'Run Anomaly Scan'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 4 Summary Intelligence KPI Cards */}
+      {/* 4 Read-Only Intelligence KPI Cards */}
       <section className="field-monitor-bento-grid" aria-label="Anomaly intelligence summary">
         <article className="bento-card bento-amber">
           <div className="bento-card-header">
@@ -667,7 +428,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
           </div>
           <strong className="kpi-card-val">{priorityCount ?? '—'}</strong>
           <span className="kpi-card-sub">
-            {summary ? `${summary.critical_count} critical · ${summary.high_count} high (${summary.active_count} total active)` : 'Loading alerts...'}
+            {summary ? `${summary.critical_count} critical · ${summary.high_count} high (${summary.active_count} total logged)` : 'Loading alerts...'}
           </span>
         </article>
 
@@ -684,14 +445,14 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
 
         <article className="bento-card bento-emerald">
           <div className="bento-card-header">
-            <span className="kpi-card-title">REVIEW PROGRESS</span>
+            <span className="kpi-card-title">MONITORED COVERAGE</span>
             <CheckCircle2 size={18} color="#059669" aria-hidden="true" />
           </div>
-          <strong className="kpi-card-val">{precisionPct != null ? `${precisionPct.toFixed(1)}%` : '—'}</strong>
+          <strong className="kpi-card-val">{totalScanned != null ? totalScanned : '—'}</strong>
           <span className="kpi-card-sub">
-            {summary
-              ? `${summary.precision_metrics.confirmed_or_actioned} actioned / ${summary.precision_metrics.total_triaged} reviewed${summary.precision_metrics.avg_triage_hours != null ? ` · ${summary.precision_metrics.avg_triage_hours}h avg` : ''}`
-              : 'No reviewed cases yet'}
+            {summary?.last_scan
+              ? `${summary.last_scan.scanned_field_items} field items · ${summary.last_scan.scanned_consumer_items} receipts`
+              : 'Waiting for baseline evaluation'}
           </span>
         </article>
 
@@ -702,14 +463,14 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
           </div>
           <strong className="kpi-card-val anomaly-top-store-val">{topStore ? `Score ${topStore.max_risk_score}` : 'Clear'}</strong>
           <span className="kpi-card-sub">
-            {topStore ? `${topStore.store_name} (${topStore.open_signals} open)` : 'No active high-risk stores'}
+            {topStore ? `${topStore.store_name} (${topStore.open_signals} flagged)` : 'No high-risk stores recorded'}
           </span>
         </article>
       </section>
 
       {error && <div className="admin-feedback error" role="alert">{error}</div>}
 
-      {/* Clean Dropdown-First Filter Toolbar */}
+      {/* Clean Dropdown-First Read-Only Filter Toolbar */}
       <section className="anomaly-controls-card" aria-label="Anomaly filters">
         <div className="anomaly-filter-primary">
           <div className="admin-search-field-modern anomaly-search-box">
@@ -726,20 +487,6 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                 <X size={14} />
               </button>
             )}
-          </div>
-
-          <div className="anomaly-select-wrap">
-            <select
-              aria-label="Filter by triage status"
-              value={triageFilter}
-              onChange={(e) => { setTriageFilter(e.target.value as TriageFilter); setPage(1) }}
-            >
-              <option value="active">Status: Needs Review</option>
-              <option value="verification_dispatched">Status: In Verification</option>
-              <option value="escalated_legal">Status: Escalated to Legal</option>
-              <option value="dismissed">Status: Dismissed</option>
-              <option value="all">Status: All Signals</option>
-            </select>
           </div>
 
           <div className="anomaly-select-wrap">
@@ -850,7 +597,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
               setPage(1)
             }}
           >
-            Show all {summary.active_count} active signals
+            Show all {summary.active_count} recorded signals
           </button>
         )}
         {(severityFilter === 'all' && deduplicateMode === 'none') && (
@@ -868,7 +615,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
         )}
       </div>
 
-      {/* Ranked Anomalies Table */}
+      {/* Read-Only Ranked Anomalies Table */}
       <section className="admin-table-card">
         <div className="admin-table-wrap">
           <table className="admin-data-table anomaly-table">
@@ -879,18 +626,17 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                 <th>Establishment &amp; Commodity</th>
                 <th>Price Check</th>
                 <th>Key Signals</th>
-                <th>Status</th>
-                <th><span className="sr-only">Inspect</span></th>
+                <th><span className="sr-only">View</span></th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 Array.from({ length: 4 }, (_, idx) => (
-                  <tr className="admin-skeleton-row" key={idx}><td colSpan={6}><span /></td></tr>
+                  <tr className="admin-skeleton-row" key={idx}><td colSpan={5}><span /></td></tr>
                 ))
               ) : signals.length === 0 ? (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={5}>
                     <div className="admin-empty-state">
                       <CheckCircle2 size={28} aria-hidden="true" />
                       <strong>No anomaly signals match the selected filters.</strong>
@@ -949,11 +695,6 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                         )}
                       </div>
                     </td>
-                    <td data-label="Status">
-                      <span className={`anomaly-triage-pill status-${sig.triage_status}`}>
-                        {TRIAGE_LABELS[sig.triage_status]}
-                      </span>
-                    </td>
                     <td>
                       <button
                         type="button"
@@ -961,7 +702,7 @@ export const AnomalyDetectionPanel: React.FC<{ onNavigate?: NavigateTo }> = ({ o
                         onClick={() => void openDetail(sig.id)}
                       >
                         <Eye size={15} aria-hidden="true" />
-                        <span>Inspect</span>
+                        <span>View</span>
                       </button>
                     </td>
                   </tr>

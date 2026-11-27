@@ -68,6 +68,7 @@ export const EmergencyToggle: React.FC = () => {
   const [savingAction, setSavingAction] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [isStale, setIsStale] = useState(false)
   const [activationVerification, setActivationVerification] = useState<{ id: number; hash: string } | null>(null)
   const [checkingActivation, setCheckingActivation] = useState(false)
   const verificationRequest = useRef(0)
@@ -86,10 +87,6 @@ export const EmergencyToggle: React.FC = () => {
   useEffect(() => {
     setCandidatePage(1)
   }, [candidateSearch, candidateFilter, selectedId])
-
-  // Form helper state for +60 days preset
-  const [formStartDate, setFormStartDate] = useState('')
-  const [formEndDate, setFormEndDate] = useState('')
 
   // Map of commodity_key to SRP info for readable product names
   const [srpMap, setSrpMap] = useState<Record<string, { name: string; unit?: string | null }>>({})
@@ -119,7 +116,7 @@ export const EmergencyToggle: React.FC = () => {
 
   const resetPricing = () => {
     setCandidateSearch(''); setCandidateFilter('all')
-    setCandidatePage(1); setRefPage(1)
+    setCandidatePage(1); setRefPage(1); setIsStale(false)
   }
 
   const replaceEmergency = (record: RegulatoryEmergencyRecord, preserveSelection = false) => {
@@ -324,13 +321,6 @@ export const EmergencyToggle: React.FC = () => {
     return { daysElapsed, maxDays, daysRemaining, percent: Math.round((daysElapsed / maxDays) * 100) }
   }, [selected])
 
-  // The start date is day one of a 60-calendar-day period.
-  const handleApplySixtyDays = () => {
-    const baseDate = new Date(`${formStartDate || manilaToday()}T00:00:00Z`)
-    baseDate.setUTCDate(baseDate.getUTCDate() + 59)
-    setFormEndDate(baseDate.toISOString().slice(0, 10))
-  }
-
   return (
     <div className="emergency-container">
       {/* Executive Command Banner */}
@@ -407,6 +397,29 @@ export const EmergencyToggle: React.FC = () => {
           <div>
             <strong>Action Warning</strong>
             <p style={{ margin: '0.2rem 0 0 0' }}>{actionError}</p>
+            {isStale && selected && (
+              <button
+                type="button"
+                className="admin-button secondary"
+                style={{ marginTop: '0.5rem' }}
+                disabled={savingAction !== null}
+                onClick={async () => {
+                  setActionError(null); setIsStale(false); setSavingAction('prepare')
+                  try {
+                    replaceEmergency(await adminApi.prepareEmergency(selected.id))
+                    setReviewed(false)
+                    adminToast.success('APC preparation updated with latest surveillance observations.', { id: 'apc-preparation-refreshed' })
+                  } catch (error: any) {
+                    setActionError(error.response?.data?.message || 'The APC preparation could not be refreshed.')
+                  } finally {
+                    setSavingAction(null)
+                  }
+                }}
+              >
+                <RefreshCw size={14} className={savingAction === 'prepare' ? 'spin' : ''} style={{ marginRight: '0.35rem' }} />
+                {savingAction === 'prepare' ? 'Updating…' : 'Update Prices to Latest Surveillance Data'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -483,21 +496,23 @@ export const EmergencyToggle: React.FC = () => {
                     <button
                       key={record.id}
                       type="button"
-                      className={`admin-button secondary emergency-decl-btn ${record.id === selectedId ? 'is-active' : ''}`}
+                      className={`emergency-decl-card emergency-decl-btn ${record.id === selectedId ? 'is-active' : ''}`}
                       aria-pressed={record.id === selectedId}
                       onClick={() => { selectEmergency(record.id); setReviewed(false) }}
                     >
                       <div className="emergency-decl-top">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                          <FileText size={15} style={{ color: record.id === selectedId ? '#2563eb' : '#64748b' }} />
-                          <strong>{record.declaration_reference}</strong>
+                        <div className="emergency-decl-ref-wrap">
+                          <div className="emergency-decl-icon-tile">
+                            <FileText size={15} />
+                          </div>
+                          <span className="emergency-decl-ref">{record.declaration_reference}</span>
                         </div>
                         <span className={`emergency-status-chip ${stateClass}`}>
                           {record.effective_state.replace('_', ' ')}
                         </span>
                       </div>
                       <div className="emergency-decl-dates">
-                        <Clock size={12} />
+                        <Clock size={13} />
                         <span>{formatPstDateRange(record.starts_on, record.ends_on)}</span>
                       </div>
                     </button>
@@ -544,7 +559,6 @@ export const EmergencyToggle: React.FC = () => {
                     ends_on: form.get('ends_on') || null,
                   })
                   replaceEmergency(record); element.reset()
-                  setFormStartDate(''); setFormEndDate('')
                   adminToast.success('APC preparation created.', { id: 'emergency-declaration-created' })
                 } catch (error: any) {
                   const message = error.response?.data?.message || 'The emergency declaration could not be recorded.'
@@ -574,8 +588,6 @@ export const EmergencyToggle: React.FC = () => {
                     name="starts_on"
                     type="date"
                     required
-                    value={formStartDate}
-                    onChange={(e) => setFormStartDate(e.target.value)}
                   />
                 </label>
                 <label>
@@ -583,21 +595,9 @@ export const EmergencyToggle: React.FC = () => {
                   <input
                     name="ends_on"
                     type="date"
-                    value={formEndDate}
-                    onChange={(e) => setFormEndDate(e.target.value)}
                   />
                 </label>
               </div>
-
-              <button
-                type="button"
-                className="emergency-quick-date-btn"
-                onClick={handleApplySixtyDays}
-                title="Fills a 60-calendar-day period, counting the start date as day one. Verify the official declaration and any statutory exceptions."
-              >
-                <Clock size={12} />
-                <span>Set 60-day end date</span>
-              </button>
 
               <button
                 className="admin-button primary"
@@ -698,53 +698,51 @@ export const EmergencyToggle: React.FC = () => {
 
           {selectedSummary && (
             <section className="admin-card emergency-pricing-section" aria-labelledby="emergency-prices-title">
-              <div className="emergency-card-head">
-                <div className="emergency-card-title-group">
-                  <h3 id="emergency-prices-title">Price Freeze Prices</h3>
-                  <p>Automatic Price Control (APC) uses monitoring observations; eligible products without observations are held at SRP.</p>
+              <header className="emergency-pricing-header">
+                <div className="emergency-pricing-header-top">
+                  <div className="emergency-pricing-title-group">
+                    <h3 id="emergency-prices-title">Price Freeze Prices</h3>
+                    <h4 className="emergency-pricing-stage">{pricingStage}</h4>
+                    <p className="emergency-pricing-subtext">
+                      Automatic Price Control (APC) uses routine monitoring observations; eligible products without observations are held at SRP.
+                    </p>
+                  </div>
+                  <div className="emergency-pricing-badges">
+                    <span className="emergency-decl-ref-tag">{selectedSummary.declaration_reference}</span>
+                    <span className={`emergency-status-chip ${
+                      selectedSummary.effective_state === 'in_effect'
+                        ? 'chip-in-effect'
+                        : isDraft
+                          ? 'chip-draft'
+                          : 'chip-ended'
+                    }`}>
+                      {pricingStage === 'Status unavailable' ? pricingStage : selectedSummary.effective_state.replaceAll('_', ' ')}
+                    </span>
+                    <span className="emergency-status-chip chip-count">
+                      {priceCount ?? '—'} {priceCount === 1 ? 'Product' : 'Products'}
+                    </span>
+                  </div>
                 </div>
-                <span className="emergency-status-chip chip-draft">
-                  {priceCount ?? '—'} {priceCount === 1 ? 'Product' : 'Products'}
-                </span>
-              </div>
-              <div className="emergency-pricing-context">
-                <strong>{selectedSummary.declaration_reference}</strong>
-                <span>{formatPstDateRange(selectedSummary.starts_on, selectedSummary.ends_on)}</span>
-                <span className="emergency-status-chip">
-                  {pricingStage === 'Status unavailable' ? pricingStage : selectedSummary.effective_state.replaceAll('_', ' ')}
-                </span>
-              </div>
-              <h4 className="emergency-pricing-stage">{pricingStage}</h4>
+
+                <div className="emergency-pricing-meta-strip">
+                  <span className="emergency-pricing-meta-item">
+                    <Calendar size={13} />
+                    <span>Effective: <strong>{formatPstDateRange(selectedSummary.starts_on, selectedSummary.ends_on)}</strong></span>
+                  </span>
+                  {isDraft && selected?.source_week && (
+                    <>
+                      <span className="meta-bullet">•</span>
+                      <span className="emergency-pricing-meta-item">
+                        <Clock size={13} />
+                        <span>Cutoff: <strong>{selected.source_week.ends_on || day(selected.source_week.ends_at)}</strong> (Asia/Manila)</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+              </header>
 
           {isDraft && selected && (
             <>
-              <div className="emergency-card-head">
-                <div className="emergency-card-title-group">
-                  <p>
-                    Routine observations up to {selected.source_week.ends_on || day(selected.source_week.ends_at)} · Asia/Manila
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="admin-button secondary"
-                  disabled={savingAction !== null}
-                  onClick={async () => {
-                    setActionError(null); setSavingAction('prepare')
-                    try {
-                      replaceEmergency(await adminApi.prepareEmergency(selected.id))
-                      setReviewed(false)
-                      adminToast.success('APC preparation refreshed.', { id: 'apc-preparation-refreshed' })
-                    } catch (error: any) {
-                      setActionError(error.response?.data?.message || 'The APC preparation could not be refreshed.')
-                    } finally {
-                      setSavingAction(null)
-                    }
-                  }}
-                >
-                  <RefreshCw size={16} className={savingAction === 'prepare' ? 'spin' : ''} />
-                  {savingAction === 'prepare' ? 'Refreshing…' : 'Refresh preparation'}
-                </button>
-              </div>
 
               {/* Pre-Activation Diagnostic Banner if observations are missing */}
               {missingCandidates.length > 0 && (
@@ -811,7 +809,7 @@ export const EmergencyToggle: React.FC = () => {
                   </button>
                     <button
                       type="button"
-                      className={`apc-filter-pill is-missing ${candidateFilter === 'missing' ? 'is-active' : ''}`}
+                      className={`apc-filter-pill ${missingCandidates.length > 0 ? 'is-missing' : 'is-zero'} ${candidateFilter === 'missing' ? 'is-active' : ''}`}
                       onClick={() => setCandidateFilter('missing')}
                     >
                       Needs observations ({missingCandidates.length})
@@ -984,7 +982,10 @@ export const EmergencyToggle: React.FC = () => {
                       } else {
                         const message = error.response?.data?.message || 'Price Freeze could not be activated.'
                         setActionError(message)
-                        if (error.response?.data?.status === 'APC_PREPARATION_STALE') setReviewed(false)
+                        if (error.response?.data?.status === 'APC_PREPARATION_STALE') {
+                          setReviewed(false)
+                          setIsStale(true)
+                        }
                         if (error.response?.data?.status === 'EMERGENCY_ACTIVATION_BLOCKED') void loadEmergencies()
                       }
                     } finally {

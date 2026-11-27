@@ -1,8 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { adminApi } from '../../services/adminApi'
 import { regulatoryRefresh } from '../../services/regulatoryRefresh'
-import { representativeAuditDetails } from '../../utils/representativeAudit'
-import type { AdminOverviewRecord, AuditRecord, ConsumerReportRecord, LegalNoticeRecord, MonitoringRecordRecord, StoreRecord } from '../../types/admin'
+import type { AdminOverviewRecord, ConsumerReportRecord, LegalNoticeRecord, MonitoringRecordRecord, StoreRecord } from '../../types/admin'
 import type { AdminUser } from '../../types/admin'
 
 const StoreManager = lazy(() => import('./StoreManager').then((module) => ({ default: module.StoreManager })))
@@ -45,19 +44,6 @@ const cardHeading = { fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', ma
 const cardLink = { background: 'none', border: 'none', color: '#0052cc', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', padding: 0 }
 const cardNotice = { padding: '1rem', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0', color: '#475569' }
 
-function formatSubjectType(type?: string): string {
-  if (!type) return 'System Record'
-  if (type.includes('ConsumerReport')) return 'Receipt Review'
-  if (type.includes('Store')) return 'Store Registry'
-  if (type.includes('SrpBulletin')) return 'SRP Bulletin'
-  if (type.includes('TemporalInspection')) return 'Field Inspection'
-  if (type.includes('LegalNotice')) return 'Legal Notice'
-  if (type.includes('User')) return 'System User'
-
-  const parts = type.split('\\')
-  const name = parts[parts.length - 1]
-  return name.replace(/([A-Z])/g, ' $1').trim()
-}
 
 export function OverviewPanel(props: { onNavigate?: NavigateTo }) {
   const [summary, setSummary] = useState<AdminOverviewRecord | null>(null)
@@ -412,75 +398,12 @@ export function LegalDraftPanel(props: { onNavigate?: NavigateTo }) {
   return <Suspense fallback={<PanelLoader />}><LegalNoticeManager onNavigate={props.onNavigate} /></Suspense>
 }
 
-export function AuditPanel() {
-  const [events, setEvents] = useState<AuditRecord[]>([])
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    void adminApi.getAuditEvents().then(setEvents).catch((requestError: unknown) => {
-      const status = (requestError as { response?: { data?: { status?: string } } })
-        .response?.data?.status
-      setError(status === 'AUDIT_TRAIL_UNAVAILABLE'
-        ? 'AUDIT_TRAIL_UNAVAILABLE — Audit storage requires the approved Admin migration before this read-only trail can be used.'
-        : 'The audit trail could not be loaded. Refresh or try again later.')
-    })
-  }, [])
-
-  if (error) {
-    return <p role='alert' className='admin-inline-alert'>{error}</p>
-  }
-
-  return (
-    <div className="admin-table-card">
-      <div className="admin-table-wrap">
-        <table className="admin-data-table">
-          <caption className="sr-only">Audit trail log records</caption>
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Action</th>
-              <th>Subject</th>
-              <th>Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.map((event) => (
-              <tr key={event.id}>
-                <td style={{ whiteSpace: 'nowrap', color: '#64748b', fontSize: '0.82rem' }}>
-                  {new Date(event.created_at).toLocaleString()}
-                </td>
-                <td>
-                  <span className="admin-audit-action-badge">
-                    {event.action === 'store.representative_changed' ? 'Representative changed' : event.action}
-                  </span>
-                </td>
-                <td>
-                  <strong>{formatSubjectType(event.subject_type)}</strong>
-                  {event.subject_id != null && <small>ID #{event.subject_id}</small>}
-                </td>
-                <td>
-                  {event.action === 'store.representative_changed' ? (
-                    <span>Account #{event.actor_id ?? 'unknown'} · {representativeAuditDetails(event.metadata)}</span>
-                  ) : (
-                    <code className="admin-audit-code">{JSON.stringify(event.metadata)}</code>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  )
-}
+export { AuditPanel } from './AuditPanel'
 
 export function FieldMonitoringPanel(props: { onNavigate?: NavigateTo }) {
   return <Suspense fallback={<PanelLoader />}><FieldMonitoringRecords onNavigate={props.onNavigate} /></Suspense>
 }
 
 export function AnomalyDetectionPanel(props: { onNavigate?: NavigateTo }) {
-  return (
-    <Suspense fallback={<PanelLoader />}>
-      <LazyAnomalyDetectionPanel onNavigate={props.onNavigate} />
-    </Suspense>
-  )
+  return <Suspense fallback={<PanelLoader />}><LazyAnomalyDetectionPanel onNavigate={props.onNavigate} /></Suspense>
 }

@@ -145,7 +145,7 @@ describe('DTI Admin safeguards', () => {
 
     render(<LegalDraftPanel />)
     await screen.findByText('Rice')
-    await user.click(screen.getAllByRole('button', { name: 'Start LOI draft' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Prepare LOI' })[0])
     expect(await screen.findByText(/Issuing needs a LOI signatory/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open Official Preview' }))
     expect(await screen.findByTitle('Watermarked legal draft preview')).toHaveAttribute(

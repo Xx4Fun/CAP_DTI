@@ -22,7 +22,7 @@ const STATUS_CHIPS: Record<string, string> = { draft: 'muted', issued: 'neutral'
 const localNow = () => { const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset()); return now.toISOString().slice(0, 16) }
 const peso = (value: number) => `₱${value.toFixed(2)}`
 export const Fact = ({ label, value }: { label: string; value?: string | null }) => <div><span>{label}</span><strong>{value || 'Not recorded'}</strong></div>
-export const StatusChip = ({ notice }: { notice: Pick<LegalNoticeRecord, 'status' | 'overdue'> }) => <span className={`monitor-observation ${notice.overdue ? 'attention' : STATUS_CHIPS[notice.status] ?? 'neutral'}`}>{notice.overdue ? 'Overdue' : humanize(notice.status)}</span>
+export const StatusChip = ({ notice }: { notice: Pick<LegalNoticeRecord, 'status' | 'overdue'> }) => <span className={`monitor-observation ${notice.overdue ? 'attention' : STATUS_CHIPS[notice.status] ?? 'neutral'}`}>{notice.overdue ? 'Overdue' : notice.status === 'draft' ? 'In Preparation' : humanize(notice.status)}</span>
 
 /** The cited products with the price each was compared against. */
 function CitedProducts({ items }: { items: CitedProduct[] }) {

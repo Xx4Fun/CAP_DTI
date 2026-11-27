@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Circle,
   Download,
-  FileText,
   Lock,
   Maximize2,
   RefreshCw,
@@ -52,7 +51,7 @@ export const CitizenTipReview: React.FC = () => {
   const [loading, setLoading] = useState(false)
   const [decisionSaving, setDecisionSaving] = useState(false)
   const [reportPage, setReportPage] = useState({ current_page: 1, last_page: 1, per_page: 20, total: 0, from: null as number | null, to: null as number | null })
-  const [filter, setFilter] = useState<ConsumerReportFilter>('violations')
+  const [filter, setFilter] = useState<ConsumerReportFilter>('all')
   const [queueRevision, setQueueRevision] = useState(0)
   const [filterCounts, setFilterCounts] = useState<Partial<Record<ConsumerReportFilter, number>>>({})
   const [searchTerm, setSearchTerm] = useState('')
@@ -431,20 +430,14 @@ export const CitizenTipReview: React.FC = () => {
 
   /** Workflow states, in the order an evaluator meets them. */
   const FILTERS: Array<{ id: ConsumerReportFilter; label: string; tone: 'accent' | 'warn' | 'muted' }> = [
+    { id: 'all', label: 'All', tone: 'muted' },
+    { id: 'to_review', label: 'For Review', tone: 'warn' },
     { id: 'violations', label: 'Violations', tone: 'accent' },
+    { id: 'with_officer', label: 'With Field Officer', tone: 'accent' },
     { id: 'confirmed_findings', label: 'Confirmed Findings', tone: 'accent' },
     { id: 'no_violation', label: 'No Violations', tone: 'muted' },
-    { id: 'to_review', label: 'For Review', tone: 'warn' },
-    { id: 'with_officer', label: 'With Field Officer', tone: 'accent' },
     { id: 'rejected', label: 'Rejected', tone: 'muted' },
-    { id: 'all', label: 'All', tone: 'muted' },
   ]
-
-  const formatEvidenceStatus = (val?: unknown) => {
-    if (!val) return 'Not available'
-    const str = String(val).replaceAll('_', ' ')
-    return str.charAt(0).toUpperCase() + str.slice(1)
-  }
 
   const parseOcrItems = (rawJson: Record<string, unknown> | null) => {
     if (!rawJson) return []
@@ -710,11 +703,6 @@ export const CitizenTipReview: React.FC = () => {
                       >
                         <td data-label="Reference">
                           <strong>{report.report_reference}</strong>
-                          {report.has_consumer_edits && (
-                            <span className="receipt-badge tone-warn" style={{ marginLeft: '6px', fontSize: '0.72rem', verticalAlign: 'middle' }}>
-                              Edited
-                            </span>
-                          )}
                         </td>
                         <td data-label="Store">{report.store_name || 'Store unmapped'}</td>
                         <td data-label="Receipt date">
@@ -788,7 +776,7 @@ export const CitizenTipReview: React.FC = () => {
                 </span>
               )}
               {selected.has_consumer_edits && (
-                <span className="receipt-badge tone-warn" style={{ padding: '4px 8px', fontSize: '0.78rem' }}>
+                <span className="receipt-badge tone-warn consumer-report-detail-edited-badge">
                   Edited by Consumer
                 </span>
               )}
@@ -809,8 +797,19 @@ export const CitizenTipReview: React.FC = () => {
               {evidenceManifest && (
                 <div className="consumer-report-assets">
                   <div className="consumer-report-assets-head">
-                    <span className="consumer-report-assets-title">Captured Sections</span>
-                    <EvidenceSectionNav assets={evidenceManifest.assets} selected={selectedAsset} busy={evidenceLoading} onSelect={(asset) => void showEvidenceAsset(asset)} />
+                    <div className="consumer-report-assets-title-group">
+                      <span className="consumer-report-assets-title">Receipt Sections</span>
+                      <span className="consumer-report-assets-count-badge">
+                        {evidenceManifest.assets.filter((a) => a.kind === 'source_frame').length || evidenceManifest.assets.length} Total
+                      </span>
+                    </div>
+                    <EvidenceSectionNav
+                      compact
+                      assets={evidenceManifest.assets}
+                      selected={selectedAsset}
+                      busy={evidenceLoading}
+                      onSelect={(asset) => void showEvidenceAsset(asset)}
+                    />
                   </div>
                   <div className="consumer-report-asset-list">
                     {evidenceManifest.assets.map((asset) => (
@@ -822,22 +821,12 @@ export const CitizenTipReview: React.FC = () => {
                         onClick={() => void showEvidenceAsset(asset)}
                       >
                         {asset.kind === 'source_frame'
-                          ? `Section ${asset.sequence + 1}`
+                          ? `Section ${asset.sequence + 1}${selectedAsset?.id === asset.id ? ' (Current)' : ''}`
                           : asset.kind === 'stitched_preview'
-                            ? 'Stitched preview'
+                            ? `Stitched preview${selectedAsset?.id === asset.id ? ' (Current)' : ''}`
                             : `${asset.kind.replaceAll('_', ' ')} ${asset.sequence + 1}`}
-                        {asset.attempt_number && (!asset.is_current || asset.attempt_number > 1) ? ` (Att. ${asset.attempt_number})` : ''}
                       </button>
                     ))}
-                  </div>
-                  <div className="consumer-report-asset-meta-row">
-                    <span className="consumer-report-asset-meta consumer-report-meta-chip">
-                      <span className={`consumer-report-status-dot ${evidenceManifest.continuity?.status === 'verified' || evidenceManifest.continuity?.status === 'passed' ? 'active' : evidenceManifest.continuity?.status === 'failed' ? 'pending' : 'neutral'}`} />
-                      Continuity: {formatEvidenceStatus(evidenceManifest.continuity?.status)}
-                      {' · '}
-                      <span className={`consumer-report-status-dot ${evidenceManifest.merchant?.status === 'matched' ? 'active' : 'neutral'}`} />
-                      Merchant: {formatEvidenceStatus(evidenceManifest.merchant?.status)}
-                    </span>
                   </div>
                 </div>
               )}
@@ -938,11 +927,10 @@ export const CitizenTipReview: React.FC = () => {
             <section className="ocr-breakdown-column-container consumer-report-card consumer-report-findings">
               {selected.has_consumer_edits && (
                 <div
-                  className="admin-feedback warning"
-                  style={{ margin: '0 0 16px', display: 'flex', alignItems: 'flex-start', gap: '8px' }}
+                  className="admin-feedback warning consumer-report-consumer-edits-banner"
                   role="status"
                 >
-                  <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <AlertTriangle size={16} className="consumer-report-consumer-edits-banner-icon" />
                   <div>
                     <strong>Consumer Manual Corrections:</strong> The consumer edited receipt items before submitting this report
                     {selected.consumer_confirmed_json?.edited_items_count ? ` (${selected.consumer_confirmed_json.edited_items_count} item(s) modified)` : ''}.
@@ -991,15 +979,11 @@ export const CitizenTipReview: React.FC = () => {
                       </div>
                     </div>
 
-                    {comparisonSummary.unresolved > 0 && (
+                    {comparisonSummary.unresolved > 0 && comparisonSummary.compared > 0 && (
                       <p className="consumer-report-comparison-caution">
                         {comparisonSummary.unresolved} item(s) have no applicable reference and are not counted above.
                       </p>
                     )}
-
-                    {!automaticallyResolved && <p className="consumer-report-comparison-note">
-                      System-detected comparison for DTI evaluator verification. Final determination rests with the review officer.
-                    </p>}
                   </div>
                 ) : (
                   <div className="consumer-report-comparison">
@@ -1030,10 +1014,6 @@ export const CitizenTipReview: React.FC = () => {
                         </div>
                       </div>
                     </div>
-
-                    {!automaticallyResolved && <p className="consumer-report-comparison-note">
-                      System-detected comparison for DTI evaluator verification. Final determination rests with the review officer.
-                    </p>}
                   </div>
                 )}
 
@@ -1111,10 +1091,10 @@ export const CitizenTipReview: React.FC = () => {
                               as one unit now; previously the three inputs stacked under a legend as
                               four unrelated controls with nothing tying them together. */}
                           <div className="consumer-report-item-head">
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <div className="consumer-report-item-title-group">
                               <strong>{item.item_name || `Item ${item.sequence + 1}`}</strong>
                               {item.is_consumer_edited && (
-                                <span className="receipt-badge tone-warn" style={{ fontSize: '0.72rem', padding: '2px 6px' }}>
+                                <span className="receipt-badge tone-warn consumer-report-item-edited-badge">
                                   Edited by Consumer
                                 </span>
                               )}
@@ -1143,37 +1123,26 @@ export const CitizenTipReview: React.FC = () => {
                               : ''}
                           </div>
                           {item.is_consumer_edited && item.consumer_correction && (
-                            <div
-                              className="consumer-report-item-diff"
-                              style={{
-                                margin: '8px 0',
-                                padding: '8px 10px',
-                                background: '#fffbeb',
-                                border: '1px solid #fde68a',
-                                borderRadius: '6px',
-                                fontSize: '0.78rem',
-                                color: '#92400e',
-                              }}
-                            >
-                              <div style={{ fontWeight: 600, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <div className="consumer-report-item-diff">
+                              <div className="consumer-report-item-diff-head">
                                 <AlertTriangle size={13} />
                                 <span>Consumer Edit Audit Trail</span>
                                 {item.consumer_correction.fields_changed && item.consumer_correction.fields_changed.length > 0 && (
-                                  <span style={{ fontWeight: 'normal', color: '#b45309', marginLeft: 'auto', fontSize: '0.72rem' }}>
+                                  <span className="consumer-report-item-diff-changed">
                                     Changed: {item.consumer_correction.fields_changed.join(', ')}
                                   </span>
                                 )}
                               </div>
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                                <div style={{ background: '#fef3c7', padding: '6px 8px', borderRadius: '4px' }}>
-                                  <div style={{ fontWeight: 600, fontSize: '0.7rem', color: '#78350f', textTransform: 'uppercase', marginBottom: '2px' }}>Original OCR</div>
+                              <div className="consumer-report-item-diff-grid">
+                                <div className="consumer-report-item-diff-col-ocr">
+                                  <div className="consumer-report-item-diff-col-label-ocr">Original OCR</div>
                                   <div><strong>Name:</strong> {String(item.consumer_correction.original?.item_name || '—')}</div>
                                   <div><strong>Qty:</strong> {item.consumer_correction.original?.quantity !== undefined && item.consumer_correction.original?.quantity !== null ? String(item.consumer_correction.original.quantity) : '—'}</div>
                                   <div><strong>Unit Price:</strong> {item.consumer_correction.original?.unit_price !== undefined && item.consumer_correction.original?.unit_price !== null ? `₱${Number(item.consumer_correction.original.unit_price).toFixed(2)}` : '—'}</div>
                                   <div><strong>Line Total:</strong> {item.consumer_correction.original?.line_total !== undefined && item.consumer_correction.original?.line_total !== null ? `₱${Number(item.consumer_correction.original.line_total).toFixed(2)}` : '—'}</div>
                                 </div>
-                                <div style={{ background: '#ecfdf5', padding: '6px 8px', borderRadius: '4px', border: '1px solid #a7f3d0', color: '#065f46' }}>
-                                  <div style={{ fontWeight: 600, fontSize: '0.7rem', color: '#047857', textTransform: 'uppercase', marginBottom: '2px' }}>Consumer Input</div>
+                                <div className="consumer-report-item-diff-col-consumer">
+                                  <div className="consumer-report-item-diff-col-label-consumer">Consumer Input</div>
                                   <div><strong>Name:</strong> {String(item.consumer_correction.edited?.item_name || '—')}</div>
                                   <div><strong>Qty:</strong> {item.consumer_correction.edited?.quantity !== undefined && item.consumer_correction.edited?.quantity !== null ? String(item.consumer_correction.edited.quantity) : '—'}</div>
                                   <div><strong>Unit Price:</strong> {item.consumer_correction.edited?.unit_price !== undefined && item.consumer_correction.edited?.unit_price !== null ? `₱${Number(item.consumer_correction.edited.unit_price).toFixed(2)}` : '—'}</div>
@@ -1355,129 +1324,196 @@ export const CitizenTipReview: React.FC = () => {
                   )}
 
                   {!selected.verification_request && (
-                    <section aria-label="Refer for field verification" className={`consumer-report-referral${verificationChosen ? ' is-active' : ''}`}>
-                      <label className="consumer-report-referral-toggle">
-                        <input
-                          type="checkbox"
-                          checked={verificationChosen}
-                          onChange={(event) => {
-                            setVerificationChosen(event.target.checked)
-                            setDecisionIntent(event.target.checked ? 'verify' : 'close')
-                            if (!event.target.checked) setFieldOfficerId('')
+                    <section aria-label="Refer for field verification" className="consumer-report-action-path-section">
+                      <div className="consumer-report-path-selector" role="group" aria-label="Action path">
+                        <button
+                          type="button"
+                          className={`consumer-report-path-btn${!verificationChosen ? ' is-active' : ''}`}
+                          onClick={() => {
+                            setVerificationChosen(false)
+                            setDecisionIntent('close')
+                            setFieldOfficerId('')
                           }}
-                        />
-                        <Send size={14} aria-hidden="true" /> Refer this report for field verification
-                      </label>
-                      {verificationChosen && (
-                        <>
-                          <label className="consumer-report-field">
-                            Field Officer
+                        >
+                          <ShieldCheck size={16} aria-hidden="true" />
+                          <span className="consumer-report-path-text">
+                            <strong>DTI Evaluation</strong>
+                            <small>Review items, resolve, or close report</small>
+                          </span>
+                        </button>
+
+                        <label
+                          className={`consumer-report-path-btn consumer-report-path-toggle${verificationChosen ? ' is-active' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={verificationChosen}
+                            onChange={(event) => {
+                              setVerificationChosen(event.target.checked)
+                              setDecisionIntent(event.target.checked ? 'verify' : 'close')
+                              if (!event.target.checked) setFieldOfficerId('')
+                            }}
+                            aria-label="Refer this report for field verification"
+                            className="consumer-report-path-checkbox"
+                          />
+                          <Send size={15} aria-hidden="true" />
+                          <span className="consumer-report-path-text">
+                            <strong>Refer for Field Verification</strong>
+                            <small>Dispatch officer to inspect shelf tags</small>
+                          </span>
+                        </label>
+                      </div>
+
+                      {verificationChosen ? (
+                        <div className="consumer-report-dispatch-card">
+                          <div className="consumer-report-field-group">
+                            <label htmlFor="field-officer-select" className="consumer-report-field-label">
+                              Field Officer <span className="admin-required">*</span>
+                            </label>
                             <select
+                              id="field-officer-select"
                               aria-label="Field Officer"
                               required
                               value={fieldOfficerId}
                               onChange={(event) => setFieldOfficerId(event.target.value)}
+                              className="consumer-report-control"
                             >
                               <option value="">Select active officer</option>
-                              {fieldOfficers.map((officer) => <option key={officer.id} value={officer.id}>{officer.name}</option>)}
+                              {fieldOfficers.map((officer) => (
+                                <option key={officer.id} value={officer.id}>{officer.name}</option>
+                              ))}
                             </select>
-                          </label>
-                          <button
-                            type="button"
-                            className="admin-button secondary"
-                            disabled={decisionSaving || !reason.trim() || !fieldOfficerId}
-                            onClick={() => void requestVerification()}
-                          >
-                            <Send size={15} aria-hidden="true" /> Assign field verification
-                          </button>
-                        </>
-                      )}
+                          </div>
+
+                          {hasItemReview && (
+                            <div className="consumer-report-field-group consumer-report-decision-note-group">
+                              <label htmlFor="decision-reason-text-verify" className="consumer-report-field-label">
+                                Decision reason / Verification Note <span className="admin-required">*</span>
+                              </label>
+                              <p className="consumer-report-field-helper">
+                                Specify what the field officer should check (e.g., shelf tag pricing, specific commodities, or cashier receipts).
+                              </p>
+                              <textarea
+                                id="decision-reason-text-verify"
+                                aria-label="Decision reason"
+                                rows={2}
+                                value={reason}
+                                onChange={(event) => setReason(event.target.value)}
+                                placeholder="State specific inspection instructions for the field officer..."
+                                className="consumer-report-control consumer-report-decision-textarea"
+                              />
+                            </div>
+                          )}
+
+                          <div className="consumer-report-dispatch-actions">
+                            <button
+                              type="button"
+                              className="admin-button primary action-primary"
+                              disabled={decisionSaving || !reason.trim() || !fieldOfficerId}
+                              onClick={() => void requestVerification()}
+                            >
+                              <Send size={15} aria-hidden="true" />
+                              {decisionSaving ? 'Assigning officer...' : 'Assign field verification'}
+                            </button>
+
+                            <button
+                              type="button"
+                              className="admin-button secondary action-cancel-referral"
+                              disabled={decisionSaving}
+                              onClick={() => {
+                                setVerificationChosen(false)
+                                setDecisionIntent('close')
+                                setFieldOfficerId('')
+                              }}
+                            >
+                              Cancel &amp; return to evaluation
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </section>
                   )}
 
-                  {hasItemReview && (
-                    <div className="consumer-report-progress">
-                      <span className="consumer-report-progress-count">
-                        <CheckCircle2 size={14} className="progress-check-icon" />
-                        {decidedItemCount} of {selected.items!.length} items decided
-                      </span>
-                      {blockingReason && (
-                        <span className="is-blocked">
-                          <AlertCircle size={14} className="progress-alert-icon" />
-                          {blockingReason}
-                        </span>
+                  {!verificationChosen && (
+                    <div className="consumer-report-evaluation-card">
+                      {hasItemReview && (
+                        <div className="consumer-report-progress">
+                          <span className="consumer-report-progress-count">
+                            <CheckCircle2 size={14} className="progress-check-icon" />
+                            {decidedItemCount} of {selected.items!.length} items decided
+                          </span>
+                          {blockingReason && (
+                            <span className="is-blocked">
+                              <AlertCircle size={14} className="progress-alert-icon" />
+                              {blockingReason}
+                            </span>
+                          )}
+                        </div>
                       )}
-                    </div>
-                  )}
 
-                  {hasItemReview && (
-                    <div className="consumer-report-field-group consumer-report-decision-note-group">
-                      <label htmlFor="decision-reason-text-multi" className="consumer-report-field-label">
-                        Decision reason / Verification Note
-                      </label>
-                      <textarea
-                        id="decision-reason-text-multi"
-                        aria-label="Decision reason"
-                        rows={2}
-                        value={reason}
-                        onChange={(event) => setReason(event.target.value)}
-                        placeholder="State regulatory reasoning or instructions for this continuous capture..."
-                        className="consumer-report-control consumer-report-decision-textarea"
-                      />
-                    </div>
-                  )}
+                      {hasItemReview && (
+                        <div className="consumer-report-field-group consumer-report-decision-note-group">
+                          <label htmlFor="decision-reason-text-multi" className="consumer-report-field-label">
+                            Decision reason / Verification Note <span className="admin-required">*</span>
+                          </label>
+                          <p className="consumer-report-field-helper">
+                            State regulatory evaluation findings, baseline comparisons, or reasons for resolution.
+                          </p>
+                          <textarea
+                            id="decision-reason-text-multi"
+                            aria-label="Decision reason"
+                            rows={2}
+                            value={reason}
+                            onChange={(event) => setReason(event.target.value)}
+                            placeholder="Enter regulatory reasoning or decision note..."
+                            className="consumer-report-control consumer-report-decision-textarea"
+                          />
+                        </div>
+                      )}
 
-                  <div className="consumer-report-actions">
-                    <div className="consumer-report-actions-tier">
-                      <button
-                        type="button"
-                        className="admin-button primary action-primary"
-                        disabled={decisionSaving || !reason || verificationChosen || (hasItemReview ? !itemReviewComplete : !finding)}
-                        onClick={() => void decide(isCorrection ? 'correct' : 'validate')}
-                      >
-                        <ShieldCheck size={15} aria-hidden="true" />
-                        {decisionSaving ? 'Saving decision...' : 'Record finding'}
-                      </button>
-                    </div>
+                      <div className="consumer-report-actions">
+                        <div className="consumer-report-actions-tier">
+                          <button
+                            type="button"
+                            className="admin-button primary action-primary"
+                            disabled={decisionSaving || !reason || (hasItemReview ? !itemReviewComplete : !finding)}
+                            onClick={() => void decide(isCorrection ? 'correct' : 'validate')}
+                            title={!reason ? 'Enter a decision reason above' : hasItemReview && !itemReviewComplete ? blockingReason : undefined}
+                          >
+                            <ShieldCheck size={15} aria-hidden="true" />
+                            {decisionSaving ? 'Saving decision...' : 'Record finding'}
+                          </button>
+                        </div>
 
-                    <div className="consumer-report-actions-tier">
-                      <button
-                        type="button"
-                        className="admin-button secondary action-resolve"
-                        disabled={decisionSaving || !reason || verificationChosen}
-                        title="Resolves the report without recording any regulatory finding"
-                        onClick={() => void decide('dismiss')}
-                      >
-                        Resolve without a finding
-                      </button>
+                        <div className="consumer-report-actions-tier">
+                          <button
+                            type="button"
+                            className="admin-button secondary action-resolve"
+                            disabled={decisionSaving || !reason}
+                            title="Resolves the report without recording any regulatory finding"
+                            onClick={() => void decide('dismiss')}
+                          >
+                            Resolve without a finding
+                          </button>
 
-                      <button
-                        type="button"
-                        className="admin-button danger action-reject"
-                        disabled={decisionSaving || !reason || verificationChosen}
-                        title="Closes the report without recording any regulatory finding"
-                        onClick={() => void decide('reject')}
-                      >
-                        <XCircle size={15} aria-hidden="true" /> Reject report
-                      </button>
-                    </div>
-                  </div>
-
-                  {selected.store_name && (
-                    <div className="consumer-report-notice-callout">
-                      <FileText size={15} className="notice-callout-icon" />
-                      <span>
-                        Need formal regulatory enforcement? Issue a <strong>Letter of Inquiry (LOI)</strong> or <strong>Show Cause Order (SCO)</strong> under Legal Actions.
-                      </span>
+                          <button
+                            type="button"
+                            className="admin-button danger action-reject"
+                            disabled={decisionSaving || !reason}
+                            title="Closes the report without recording any regulatory finding"
+                            onClick={() => void decide('reject')}
+                          >
+                            <XCircle size={15} aria-hidden="true" /> Reject report
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
 
                 </>}
+
                 {/* Collapsible Technical & Audit Data Accordion */}
-                {/* Reference material, not working surface. Each payload used to sit in its own
-                    90-140px scrollport, so a collapsed accordion still contained three nested
-                    scroll areas. */}
                 <details className="consumer-report-technical">
                   <summary>Technical detail &amp; audit traceability</summary>
                   <div className="consumer-report-technical-body">

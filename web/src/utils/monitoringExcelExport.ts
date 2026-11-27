@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs'
-import type { MonitoringMatrixData, MonitoringMatrixEstablishment } from '../types/admin'
+import type { MonitoringMatrixCommodity, MonitoringMatrixData, MonitoringMatrixEstablishment } from '../types/admin'
 
-function cleanCommodityName(name: string, unit: string | null): string {
+export function cleanCommodityName(name: string, unit: string | null): string {
   let cleaned = name.trim()
   if (unit && unit.trim()) {
     const u = unit.trim()
@@ -56,6 +56,31 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
     pattern: 'solid',
     fgColor: { argb: 'FFF1F5F9' }, // Light Slate Ice Tint
   }
+  const bannerSurfaceFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFF8FAFC' }, // Crisp Official Masthead Surface
+  }
+  const bannerHighlightFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFEFF6FF' }, // Soft Royal Ice Highlight
+  }
+  const legendBarFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFF1F5F9' }, // Slate Legend Strip
+  }
+  const srpColumnFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFEEF2FF' }, // Soft Indigo Reference Tint (Even Row)
+  }
+  const srpColumnZebraFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFE0E7FF' }, // Soft Indigo Reference Tint (Zebra Row)
+  }
   const anomalyFill: ExcelJS.Fill = {
     type: 'pattern',
     pattern: 'solid',
@@ -79,6 +104,13 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
     right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
   }
 
+  const anomalyBorder: Partial<ExcelJS.Borders> = {
+    top: { style: 'thin', color: { argb: 'FFF59E0B' } },
+    bottom: { style: 'thin', color: { argb: 'FFF59E0B' } },
+    left: { style: 'thin', color: { argb: 'FFF59E0B' } },
+    right: { style: 'thin', color: { argb: 'FFF59E0B' } },
+  }
+
   const headerBorder: Partial<ExcelJS.Borders> = {
     top: { style: 'thin', color: { argb: 'FF475569' } },
     bottom: { style: 'thin', color: { argb: 'FF475569' } },
@@ -89,7 +121,7 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
   const dividerRightBorder: Partial<ExcelJS.Borders> = {
     top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
     bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-    left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+    left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
     right: { style: 'medium', color: { argb: 'FF64748B' } },
   }
 
@@ -196,23 +228,64 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
 
   const lastCol = Math.max(currentCol - 1, 5)
 
-  // 2. Banner Rows (1 to 4)
+  // 2. Banner Rows (1 to 4) & Row 5 Visual Legend Bar
   const bannerRows = [
-    { text: 'DEPARTMENT OF TRADE AND INDUSTRY — REGION VI (WESTERN VISAYAS)', font: { size: 12, bold: true, color: { argb: 'FF1B365D' } } },
-    { text: 'PROVINCIAL OFFICE OF ANTIQUE — CONSUMER PROTECTION DIVISION', font: { size: 10, bold: true, color: { argb: 'FF475569' } } },
-    { text: 'WEEKLY COMMODITY PRICE MONITORING MATRIX (R.A. 7581 / PRICE ACT)', font: { size: 14, bold: true, color: { argb: 'FF0F172A' } } },
+    {
+      text: 'DEPARTMENT OF TRADE AND INDUSTRY — REGION VI (WESTERN VISAYAS)',
+      font: { size: 12, bold: true, color: { argb: 'FF1B365D' } },
+      fill: bannerSurfaceFill,
+    },
+    {
+      text: 'PROVINCIAL OFFICE OF ANTIQUE — CONSUMER PROTECTION DIVISION',
+      font: { size: 10, bold: true, color: { argb: 'FF334155' } },
+      fill: bannerSurfaceFill,
+    },
+    {
+      text: 'WEEKLY COMMODITY PRICE MONITORING MATRIX (R.A. 7581 / PRICE ACT)',
+      font: { size: 14, bold: true, color: { argb: 'FF0F172A' } },
+      fill: bannerHighlightFill,
+    },
     {
       text: `Target Pilot Area: San Jose de Buenavista, Antique | Monitored Period: ${periodLabel} | Generated: ${new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}`,
-      font: { size: 9, italic: true, color: { argb: 'FF64748B' } },
+      font: { size: 9, italic: true, color: { argb: 'FF475569' } },
+      fill: bannerSurfaceFill,
     },
   ]
   bannerRows.forEach((banner, i) => {
-    sheet.mergeCells(i + 1, 1, i + 1, 5)
-    const cell = sheet.getCell(i + 1, 1)
+    const rowIdx = i + 1
+    sheet.mergeCells(rowIdx, 1, rowIdx, 5)
+    for (let c = 1; c <= 5; c++) {
+      const cCell = sheet.getCell(rowIdx, c)
+      cCell.fill = banner.fill
+      cCell.border = {
+        top: rowIdx === 1 ? { style: 'medium', color: { argb: 'FF1B365D' } } : undefined,
+        bottom: rowIdx === 4 ? { style: 'thin', color: { argb: 'FFCBD5E1' } } : undefined,
+        left: c === 1 ? { style: 'thick', color: { argb: 'FF1D4ED8' } } : undefined,
+        right: c === 5 ? { style: 'thin', color: { argb: 'FFCBD5E1' } } : undefined,
+      }
+    }
+    const cell = sheet.getCell(rowIdx, 1)
     cell.value = banner.text
     cell.font = { name: 'Calibri', ...banner.font }
-    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true, indent: 1 }
   })
+
+  // Row 5: Compact Legend & Visual Reference Key
+  sheet.mergeCells(5, 1, 5, 5)
+  for (let c = 1; c <= 5; c++) {
+    sheet.getCell(5, c).fill = legendBarFill
+    sheet.getCell(5, c).border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: c === 1 ? { style: 'thick', color: { argb: 'FF1B365D' } } : undefined,
+      right: c === 5 ? { style: 'thin', color: { argb: 'FFCBD5E1' } } : undefined,
+    }
+  }
+  const legendCell = sheet.getCell(5, 1)
+  legendCell.value =
+    'LEGEND:   [ ■ Amber ] Flagged Anomaly (>SRP or >10% Spike)   •   [ ■ Indigo Col E ] Official SRP Baseline   •   [ ■ Slate ] Weekly Summary (Min/Max/Avg)   •   [ — ] Not Monitored'
+  legendCell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF334155' } }
+  legendCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
 
   // 3. Static Commodity Columns A-E (Rows 6 to 8 vertically merged)
   const staticHeaders = [
@@ -263,7 +336,7 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
     // Col B: Unit
     const unitCell = sheet.getCell(currentRow, 2)
     unitCell.value = comm.unit || '—'
-    unitCell.font = { name: 'Calibri', size: 10 }
+    unitCell.font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } }
     unitCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
     unitCell.border = thinBorder
     if (rowFill) unitCell.fill = rowFill
@@ -277,21 +350,27 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
     if (rowFill) catCell.fill = rowFill
 
     // Col D: Classification
+    const isPrime = String(comm.regulatory_classification || '').toLowerCase().includes('prime')
     const classCell = sheet.getCell(currentRow, 4)
     classCell.value = comm.regulatory_classification
-    classCell.font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } }
+    classCell.font = {
+      name: 'Calibri',
+      size: 10,
+      bold: !isPrime,
+      color: { argb: isPrime ? 'FF475569' : 'FF1E3A8A' },
+    }
     classCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
     classCell.border = thinBorder
     if (rowFill) classCell.fill = rowFill
 
-    // Col E: SRP
+    // Col E: SRP (Accented Reference Column)
     const srpCell = sheet.getCell(currentRow, 5)
     srpCell.value = comm.srp
     srpCell.numFmt = '#,##0.00'
-    srpCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } }
+    srpCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E3A8A' } }
     srpCell.alignment = { vertical: 'middle', horizontal: 'center' }
     srpCell.border = dividerRightBorder
-    if (rowFill) srpCell.fill = rowFill
+    srpCell.fill = isZebra ? srpColumnZebraFill : srpColumnFill
 
     // Dynamic Columns: Recorded Prices
     colMappings.forEach((map) => {
@@ -309,6 +388,7 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
         if (recorded.is_anomaly) {
           priceCell.fill = anomalyFill
           priceCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFB45309' } }
+          priceCell.border = anomalyBorder
           storeAnomalyCounts[map.colIndex] = (storeAnomalyCounts[map.colIndex] || 0) + 1
         } else {
           priceCell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } }
@@ -413,12 +493,57 @@ export function buildMonitoringMatrixWorkbook(data: MonitoringMatrixData, period
   sheet.getRow(currentRow).height = 22
   currentRow++
 
-  // 6. Row Heights and Column Widths
-  sheet.getRow(1).height = 30
+  // 6. Official DTI Certification & Signatory Block (Print & Regulatory Filing Ready)
+  currentRow++ // Spacer row
+  const certRow = currentRow
+  sheet.mergeCells(certRow, 1, certRow, 5)
+  const certCell = sheet.getCell(certRow, 1)
+  certCell.value =
+    'CERTIFICATION: We hereby certify that the retail prices recorded in this matrix were gathered during official DTI price monitoring inspections in accordance with Republic Act No. 7581 (The Price Act).'
+  certCell.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF475569' } }
+  certCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+  sheet.getRow(certRow).height = 22
+  currentRow++
+
+  const sigHeaderRow = currentRow
+  sheet.mergeCells(sigHeaderRow, 2, sigHeaderRow, 3)
+  sheet.mergeCells(sigHeaderRow, 4, sigHeaderRow, 5)
+  const sigHeaders = [
+    { col: 1, label: 'PREPARED / MONITORED BY:' },
+    { col: 2, label: 'REVIEWED & EVALUATED BY:' },
+    { col: 4, label: 'NOTED & APPROVED BY:' },
+  ]
+  sigHeaders.forEach((sh) => {
+    const cell = sheet.getCell(sigHeaderRow, sh.col)
+    cell.value = sh.label
+    cell.font = { name: 'Calibri', size: 8.5, bold: true, color: { argb: 'FF475569' } }
+    cell.alignment = { vertical: 'bottom', horizontal: 'left' }
+  })
+  sheet.getRow(sigHeaderRow).height = 20
+  currentRow++
+
+  const sigLineRow = currentRow
+  sheet.mergeCells(sigLineRow, 2, sigLineRow, 3)
+  sheet.mergeCells(sigLineRow, 4, sigLineRow, 5)
+  const sigTitles = [
+    { col: 1, title: 'Field Monitoring Officer — DTI Antique' },
+    { col: 2, title: 'Trade & Industry Development Specialist (CPD)' },
+    { col: 4, title: 'Provincial Director — DTI Antique Provincial Office' },
+  ]
+  sigTitles.forEach((st) => {
+    const cell = sheet.getCell(sigLineRow, st.col)
+    cell.value = `__________________________________________\n${st.title}`
+    cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF1E293B' } }
+    cell.alignment = { vertical: 'top', horizontal: 'left', wrapText: true }
+  })
+  sheet.getRow(sigLineRow).height = 34
+
+  // 7. Row Heights and Column Widths
+  sheet.getRow(1).height = 28
   sheet.getRow(2).height = 18
   sheet.getRow(3).height = 28
-  sheet.getRow(4).height = 30
-  sheet.getRow(5).height = 10
+  sheet.getRow(4).height = 24
+  sheet.getRow(5).height = 18
   sheet.getRow(6).height = 26
   // ponytail: Character widths approximate Excel wrapping; measure text only if a real store name clips.
   sheet.getRow(7).height = Math.max(48, Math.ceil(longestStoreName / storeColumnWidth) * 16)
@@ -445,6 +570,64 @@ export async function exportMonitoringMatrixExcel(data: MonitoringMatrixData, pe
   const safePeriod = periodLabel.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase()
   const dateStr = new Date().toISOString().split('T')[0]
   anchor.download = `DTI_Antique_Price_Monitoring_Matrix_${safePeriod}_${dateStr}.xlsx`
+  document.body.appendChild(anchor)
+  anchor.click()
+  document.body.removeChild(anchor)
+  window.URL.revokeObjectURL(url)
+}
+
+/**
+ * Builds and downloads a pre-populated blank DTI Monitoring Matrix Excel template
+ * so encoders can fill in historical or field prices and import it straight into PRICE-Watch.
+ */
+export async function downloadBlankMonitoringTemplateExcel(
+  stores: Array<{ id: number; store_name: string }>,
+  commodities: MonitoringMatrixCommodity[],
+): Promise<void> {
+  const today = new Date().toISOString().split('T')[0]
+  const formattedToday = new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: '2-digit' })
+  const templateStores: MonitoringMatrixEstablishment[] = (
+    stores.length > 0
+      ? stores.slice(0, 10)
+      : [
+          { id: 1, store_name: 'Antique City Square' },
+          { id: 2, store_name: 'CPT Mart- Antique Branch' },
+          { id: 3, store_name: 'HARO MART' },
+        ]
+  ).map((s) => ({
+    store_id: s.id,
+    store_name: s.store_name,
+    monitoring_date: today,
+    monitoring_date_formatted: formattedToday,
+    prices: {},
+  }))
+
+  const templateData: MonitoringMatrixData = {
+    period: 'this_week',
+    date_range: { from: today, to: today },
+    generated_at: new Date().toISOString(),
+    commodities,
+    weeks: [
+      {
+        week_number: 1,
+        week_key: `${today}_${today}`,
+        week_label: `WEEK 1 (${formattedToday})`,
+        starts_at: today,
+        ends_at: today,
+        establishments: templateStores,
+      },
+    ],
+  }
+
+  const workbook = buildMonitoringMatrixWorkbook(templateData, 'Import Template')
+  const buffer = await workbook.xlsx.writeBuffer()
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
+  const url = window.URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `DTI_Antique_Price_Monitoring_Import_Template_${today}.xlsx`
   document.body.appendChild(anchor)
   anchor.click()
   document.body.removeChild(anchor)

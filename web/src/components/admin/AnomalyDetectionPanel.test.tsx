@@ -2,7 +2,6 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { adminApi } from '../../services/adminApi'
-import { AdminToastHost } from './AdminToastHost'
 import { AnomalyDetectionPanel } from './AnomalyDetectionPanel'
 
 vi.mock('react-chartjs-2', () => ({
@@ -13,12 +12,7 @@ vi.mock('react-chartjs-2', () => ({
 vi.mock('../../services/adminApi', () => ({
   adminApi: {
     getAnomalies: vi.fn(),
-    runAnomalyScan: vi.fn(),
     getAnomalyDetail: vi.fn(),
-    triageAnomaly: vi.fn(),
-    dispatchAnomalyVerification: vi.fn(),
-    escalateAnomalyLegal: vi.fn(),
-    getManagedUsers: vi.fn(),
   },
 }))
 
@@ -32,18 +26,18 @@ const sampleSummary = {
   corroborated_count: 1,
   cluster_count: 1,
   precision_metrics: {
-    total_triaged: 4,
-    confirmed_or_actioned: 3,
-    dismissed_false_positives: 1,
-    actionable_precision_percent: 75.0,
-    avg_triage_hours: 2.5,
+    total_triaged: 0,
+    confirmed_or_actioned: 0,
+    dismissed_false_positives: 0,
+    actionable_precision_percent: null,
+    avg_triage_hours: null,
   },
   top_stores: [
     { store_id: 1, store_name: 'Public Market Stall', open_signals: 2, max_risk_score: 84, highest_severity: 'critical' as const },
   ],
   last_scan: {
     id: 1,
-    trigger_source: 'manual',
+    trigger_source: 'auto',
     scanned_field_items: 20,
     scanned_consumer_items: 5,
     signals_created: 2,
@@ -82,6 +76,8 @@ const sampleSignal = {
     score_components: [
       { code: 'SRP_BREACH', label: 'Above SRP Baseline', points: 45, detail: 'Exceeded SRP by 13.5%' },
       { code: 'CREEPING_30D_VELOCITY', label: '30-Day Cumulative Price Creep', points: 22, detail: 'Cumulative +18.5% rise over 30-day verified baseline' },
+      { code: 'PEER_MAD_OUTLIER', label: 'Cross-Store Peer Outlier (Modified Z-Score)', points: 28, detail: 'Modified Z-Score = 3.12 vs. municipal peer median (₱47.50)' },
+      { code: 'EWMA_VOLATILITY_BREAK', label: 'Historical Volatility Band Break (EWMA 2σ)', points: 15, detail: 'Exceeded store historical 2σ EWMA control ceiling (₱49.60)' },
     ],
   },
   summary_reason: 'Public Market Stall — Well-Milled Rice at ₱54.50: Exceeded SRP by 13.5%.',
@@ -110,45 +106,37 @@ describe('AnomalyDetectionPanel', () => {
       peer_distribution: [{ store_id: 1, store_name: 'Public Market Stall', recorded_price: 54.5, observed_at: '2026-11-25', is_subject_store: true }],
       related_signals: [],
     })
-    vi.mocked(adminApi.runAnomalyScan).mockResolvedValue({
-      data: sampleSummary.last_scan,
-      summary: sampleSummary,
-    })
-    vi.mocked(adminApi.triageAnomaly).mockResolvedValue({ ...sampleSignal, triage_status: 'dismissed' })
-    vi.mocked(adminApi.getManagedUsers).mockResolvedValue({
-      records: [{ id: 9, name: 'Officer Ana', email: 'ana@dti.test', role: 'field_officer', is_active: true, created_at: '2026-01-01', stores: [] }],
-      pagination: { current_page: 1, last_page: 1, per_page: 50, total: 1, from: 1, to: 1 },
-      counts: { total: 1, field_officer: 1, vendor: 0, inactive: 0 },
-    })
-    vi.mocked(adminApi.dispatchAnomalyVerification).mockResolvedValue({
-      data: { ...sampleSignal, triage_status: 'verification_dispatched' },
-      verification_request: { id: 77, status: 'claimed', reason: 'Inspect', claimed_by: 9, requested_at: '2026-11-26', store_id: 1 },
-    } as never)
   })
 
-  it('renders KPI intelligence strip, clean dropdown filters, concise table chips, and supports manual rescan', async () => {
+  it('renders read-only intelligence KPI strip, dropdown filters, concise table chips, and hides triage controls', async () => {
     const user = userEvent.setup()
-    render(<><AnomalyDetectionPanel /><AdminToastHost /></>)
+    render(<AnomalyDetectionPanel />)
 
     expect(await screen.findByText('Public Market Stall')).toBeInTheDocument()
-    expect(screen.getByText('75.0%')).toBeInTheDocument()
+    expect(screen.getByText('25')).toBeInTheDocument()
+    expect(screen.getByText('20 field items · 5 receipts')).toBeInTheDocument()
     expect(screen.getByText('Score 84')).toBeInTheDocument()
+
+    expect(screen.queryByRole('button', { name: /Run Anomaly Scan/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Market Anomaly Screening/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Review Progress/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Filter by triage status')).not.toBeInTheDocument()
 
     const table = screen.getByRole('table')
     expect(within(table).getByText('Above SRP Baseline')).toBeInTheDocument()
     expect(within(table).getByText('30-Day Cumulative Creep')).toBeInTheDocument()
     expect(within(table).getByText('+1 more')).toBeInTheDocument()
+    expect(within(table).queryByText('Needs Review')).not.toBeInTheDocument()
 
     await waitFor(() => expect(adminApi.getAnomalies).toHaveBeenCalledWith(expect.objectContaining({
-      triage_status: 'active',
+      triage_status: 'all',
       severity: 'priority',
       deduplicate: 'latest_item',
     })))
 
-    // Test dropdown status filter + expandable More Filters drawer
-    await user.selectOptions(screen.getByLabelText('Filter by triage status'), 'dismissed')
+    await user.selectOptions(screen.getByLabelText('Filter by severity'), 'critical')
     await waitFor(() => expect(adminApi.getAnomalies).toHaveBeenCalledWith(expect.objectContaining({
-      triage_status: 'dismissed',
+      severity: 'critical',
     })))
 
     await user.click(screen.getByRole('button', { name: /More Filters/i }))
@@ -156,40 +144,42 @@ describe('AnomalyDetectionPanel', () => {
     await waitFor(() => expect(adminApi.getAnomalies).toHaveBeenCalledWith(expect.objectContaining({
       deduplicate: 'none',
     })))
-
-    await user.click(screen.getByRole('button', { name: /Run Anomaly Scan/i }))
-    await waitFor(() => expect(adminApi.runAnomalyScan).toHaveBeenCalledWith(60))
   })
 
-  it('inspects explainable score breakdown and supports dismissing or dispatching verification', async () => {
+  it('opens read-only breakdown and charts without Source Evidence Links, Human-in-the-Loop Triage, or point badges', async () => {
     const user = userEvent.setup()
-    render(<><AnomalyDetectionPanel onNavigate={vi.fn()} /><AdminToastHost /></>)
+    render(<AnomalyDetectionPanel onNavigate={vi.fn()} />)
 
-    await user.click(await screen.findByRole('button', { name: 'Inspect' }))
+    await user.click(await screen.findByRole('button', { name: 'View' }))
 
-    expect(await screen.findByText(/R.A. 7581 Decision-Support Notice/i)).toBeInTheDocument()
-    expect(screen.getByText('+45 pts')).toBeInTheDocument()
+    expect(await screen.findByText(/Triggered Regulatory & Statistical Findings/i)).toBeInTheDocument()
+    expect(screen.getByText(/Price Act & Statutory Breach/i)).toBeInTheDocument()
+    expect(screen.getByText(/CRITICAL PRIORITY/i)).toBeInTheDocument()
+    expect(screen.getByText('Exceeded SRP by 13.5%')).toBeInTheDocument()
+    expect(screen.getByText('Priced Above San Jose Store Median')).toBeInTheDocument()
+    expect(screen.getByText("Above Store's Historical Price Ceiling")).toBeInTheDocument()
+    expect(screen.getByText(/Store is charging ₱7.00 more \(\+14.7%\) than other stores in San Jose \(town median: ₱47.50\)\. This indicates an isolated price markup compared to local competitors \(Z = 3.12\)\./i)).toBeInTheDocument()
+    expect(screen.getByText(/Store price \(₱54.50\) rose \+₱4.90 above its 60-day historical ceiling \(₱49.60\), showing an unusual price jump compared to this store's normal pricing pattern\./i)).toBeInTheDocument()
+    expect(screen.queryByText(/Public Market Stall — Well-Milled Rice at ₱54.50: Exceeded SRP by 13.5%/i)).not.toBeInTheDocument()
+    expect(screen.getByText('San Jose Store Median')).toBeInTheDocument()
+    expect(screen.queryByText(/Peer Median \(MAD Z\)/i)).not.toBeInTheDocument()
     expect(screen.getByTestId('mock-line-chart')).toBeInTheDocument()
     expect(screen.getByTestId('mock-bar-chart')).toBeInTheDocument()
 
-    // Test dismissal feedback
-    await user.click(screen.getByRole('button', { name: /Dismiss as False Positive/i }))
-    await user.type(screen.getByLabelText('Justification Note'), 'Verified supplier import cost increase.')
-    await user.click(screen.getByRole('button', { name: 'Confirm Dismissal' }))
+    // Gamified point badges and slider bars must be completely absent
+    expect(screen.queryByText(/\+45 pts/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/\+22 pts/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Total: 84 \/ 100/i)).not.toBeInTheDocument()
 
-    await waitFor(() => expect(adminApi.triageAnomaly).toHaveBeenCalledWith(10, {
-      action: 'dismiss',
-      triage_outcome: 'legitimate_market_adjustment',
-      notes: 'Verified supplier import cost increase.',
-    }))
-
-    // Test verification dispatch
-    await user.click(screen.getByRole('button', { name: /Dispatch Field Verification/i }))
-    await user.selectOptions(await screen.findByLabelText('Assign Field Officer'), '9')
-    await user.click(screen.getByRole('button', { name: 'Confirm Dispatch' }))
-
-    await waitFor(() => expect(adminApi.dispatchAnomalyVerification).toHaveBeenCalledWith(10, expect.objectContaining({
-      field_officer_id: 9,
-    })))
+    // Action sidebars and disclaimer banners must be absent
+    expect(screen.queryByText(/R\.A\. 7581 Decision-Support Notice/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Risk Score 84\/100/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Source Evidence & Links/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Human-in-the-Loop Triage/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /View Field Visit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Open GIS Monitoring Map/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Dispatch Field Verification/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Escalate to Legal Actions/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Dismiss as False Positive/i })).not.toBeInTheDocument()
   })
 })

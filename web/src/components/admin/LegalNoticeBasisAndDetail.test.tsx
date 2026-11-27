@@ -58,7 +58,7 @@ describe('Legal Actions: reason and legal basis from the evidence', () => {
     serveDraft({ reason: 'Prices above SRP', legal_bases: ['RA 7581 (Price Act)'] })
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
 
     const reason = await screen.findByRole('group', { name: 'Reason for issuance' })
     expect(reason).toHaveTextContent('Prices above SRP')
@@ -90,7 +90,7 @@ describe('Legal Actions: reason and legal basis from the evidence', () => {
     serveDraft({ reason: saved, legal_bases: [] })
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
 
     const reason = await screen.findByRole('group', { name: 'Reason for issuance' })
     expect(reason).toHaveTextContent('Prices above SRP')
@@ -101,7 +101,7 @@ describe('Legal Actions: reason and legal basis from the evidence', () => {
     // The correction is unsaved until the evaluator saves it.
     await user.click(screen.getByRole('button', { name: /Needs Review/ }))
     await user.click(within(screen.getByRole('dialog', { name: 'Discard unsaved changes?' })).getByRole('button', { name: 'Cancel' }))
-    await user.click(screen.getByRole('button', { name: /Save Draft/ }))
+    await user.click(screen.getByRole('button', { name: /Save Progress/ }))
     expect(adminApi.updateLegalNotice).toHaveBeenCalledWith(3, expect.objectContaining({ reason: 'Prices above SRP', legal_bases: [] }))
     await vi.waitFor(() => expect(reason).not.toHaveTextContent('Corrected from the saved reason'))
   })
@@ -252,16 +252,16 @@ describe('Legal Actions: the open notice, its URL and its visit stay in step', (
     }], current_page: 1, last_page: 1, per_page: 10, total: 1 } as never)
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
-    await user.click(await screen.findByRole('button', { name: 'Waiting on PM-2026-LOI-000002' }))
+    await user.click(await screen.findByRole('button', { name: /View Notice/i }))
     expect(await screen.findByRole('heading', { name: 'PM-2026-LOI-000002' })).toBeInTheDocument()
     await vi.waitFor(() => expect(window.location.search).toContain('source_notice=2'))
 
     serveDraft({ reason: 'Prices above SRP', legal_bases: [] })
     await user.click(screen.getByRole('button', { name: /Action Queue/ }))
     expect(window.location.search).not.toContain('source_notice')
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     await vi.waitFor(() => expect(window.location.search).toContain('source_notice=3'))
-    await user.click(screen.getByRole('button', { name: 'Back to drafts' }))
+    await user.click(screen.getByRole('button', { name: 'Back to queue' }))
     expect(window.location.search).not.toContain('source_notice')
   })
 
@@ -283,7 +283,7 @@ describe('Legal Actions: the open notice, its URL and its visit stay in step', (
     expect(screen.getByText('Rice')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Action Queue/ }))
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     expect(await screen.findByText('Sardines')).toBeInTheDocument()
     expect(screen.getByText('Belison Public Market')).toBeInTheDocument()
     expect(screen.queryByText('Antique Central Market')).not.toBeInTheDocument()
@@ -387,12 +387,62 @@ describe('Legal Actions: drafts, browser history and the visit named in the URL'
     expect(within(document.getElementById('legal-section-4')!).getAllByRole('checkbox')).toHaveLength(2)
 
     await user.click(screen.getByRole('button', { name: /Action Queue/ }))
-    await user.click(await screen.findByRole('button', { name: 'Continue draft' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue Preparation' }))
     const evidence = document.getElementById('legal-section-4')!
     expect(await within(evidence).findByText('Rice')).toBeInTheDocument()
     expect(within(evidence).queryByText('Milk')).not.toBeInTheDocument()
     expect(within(evidence).queryByRole('checkbox')).not.toBeInTheDocument()
     // The same visit stays in the case reference.
     expect(screen.getByText('Antique Central Market')).toBeInTheDocument()
+  })
+
+  it('renders contextual proceeding status badges and action buttons directly in Needs review without clutter', async () => {
+    window.history.replaceState({}, '', '/?module=legal_actions')
+    vi.mocked(adminApi.getMonitoringRecords).mockResolvedValue({
+      data: [
+        {
+          id: 101, finalized_at: '2026-10-27T00:00:00Z', store: { id: 1, store_name: 'Store Unaddressed', address: 'San Jose' }, officer: { id: 7, name: 'Ana' },
+          undecided_item_ids: [1, 2], open_notice: null,
+        },
+        {
+          id: 102, finalized_at: '2026-10-27T00:00:00Z', store: { id: 2, store_name: 'Store Draft', address: 'San Jose' }, officer: { id: 7, name: 'Ana' },
+          undecided_item_ids: [3], open_notice: { id: 201, notice_type: 'LOI', status: 'draft', control_number: null },
+        },
+        {
+          id: 103, finalized_at: '2026-10-27T00:00:00Z', store: { id: 3, store_name: 'Store Active LOI', address: 'San Jose' }, officer: { id: 7, name: 'Ana' },
+          undecided_item_ids: [4], open_notice: { id: 202, notice_type: 'LOI', status: 'issued', control_number: 'LOI-2026-000088', due_date_timestamp: '2026-11-05T00:00:00Z' },
+        },
+        {
+          id: 104, finalized_at: '2026-10-27T00:00:00Z', store: { id: 4, store_name: 'Store Response Received', address: 'San Jose' }, officer: { id: 7, name: 'Ana' },
+          undecided_item_ids: [5], open_notice: { id: 203, notice_type: 'LOI', status: 'response_received', control_number: 'LOI-2026-000099' },
+        },
+      ],
+      current_page: 1, last_page: 1, per_page: 10, total: 4,
+    } as never)
+    render(<LegalNoticeManager />)
+
+    // No clutter: guidance banner and redundant sub-filter tabs are not rendered
+    expect(screen.queryByText('Monitoring Review & Regulatory Disposition')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tablist', { name: /Filter visits/ })).not.toBeInTheDocument()
+
+    // All rows are shown directly
+    expect(await screen.findByText('Store Unaddressed')).toBeInTheDocument()
+    expect(screen.getByText('Store Draft')).toBeInTheDocument()
+    expect(screen.getByText('Store Active LOI')).toBeInTheDocument()
+    expect(screen.getByText('Store Response Received')).toBeInTheDocument()
+
+    // Status badges and buttons
+    expect(screen.getByText('Unaddressed')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Prepare Notice' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'No action needed' })).toBeInTheDocument()
+
+    expect(screen.getByText('Draft in Progress')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resume Draft' })).toBeInTheDocument()
+
+    expect(screen.getByText('LOI Issued')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /View Notice/i })).toBeInTheDocument()
+
+    expect(screen.getByText('Response Received')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review Response' })).toBeInTheDocument()
   })
 })

@@ -1,19 +1,12 @@
 import React from 'react'
+import { AlertTriangle } from 'lucide-react'
 import type { ReceiptEvidenceAssetRecord, ReceiptExtractionAmountLine, ReceiptExtractionResult } from '../../types/admin'
 
 const FIELD_LABELS: Record<string, string> = { raw_description: 'name', quantity: 'qty', unit_price: 'unit price', line_total: 'line total' }
 
-const CHECK_LABELS: Record<string, string> = {
-  line_arithmetic: 'Qty × unit price',
-  items_vs_subtotal: 'Items vs subtotal',
-  expected_vs_total: 'Expected vs total',
-}
-
 const ADJUSTMENT_LABELS: Record<string, string> = { vat_exemption: 'VAT exemption', rounding: 'Rounding', service_charge: 'Service charge', other: 'Adjustment' }
 
 type Tone = 'ok' | 'bad' | 'warn' | 'muted' | 'info'
-
-const statusTone = (status: string | undefined): Tone => (status === 'matched' ? 'ok' : status === 'mismatch' ? 'bad' : 'muted')
 
 /** The caller names the meaning; admin.css owns what each meaning looks like. */
 const Badge: React.FC<{ tone?: Tone; children: React.ReactNode }> = ({ tone = 'warn', children }) => (
@@ -22,7 +15,8 @@ const Badge: React.FC<{ tone?: Tone; children: React.ReactNode }> = ({ tone = 'w
 
 const peso = (value: unknown): string | null => {
   const amount = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
-  return Number.isFinite(amount) ? `₱${amount.toFixed(2)}` : null
+  if (!Number.isFinite(amount)) return null
+  return amount < 0 ? `-₱${Math.abs(amount).toFixed(2)}` : `₱${amount.toFixed(2)}`
 }
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
@@ -56,15 +50,19 @@ export const ReceiptExtractionPanel: React.FC<{ result: ReceiptExtractionResult 
     return flags && !Array.isArray(flags) ? flags[field] : undefined
   }
   const position = (sequence: number) => items.findIndex((item) => item.sequence === sequence) + 1
-  const reconciliation = result.reconciliation
   const evidence = result.evidence_assessment
+
+  const itemsSumVal = result.reconciliation?.items_sum !== undefined && result.reconciliation?.items_sum !== null
+    ? Number(result.reconciliation.items_sum)
+    : items.reduce((sum, item) => sum + (Number(item.line_total) || 0), 0)
+  const receiptTotalVal = result.total !== null && result.total !== undefined ? Number(result.total) : null
+  const hasMismatch = Boolean(result.warnings?.some((w) => w.code === 'TOTAL_MISMATCH'))
+    || (receiptTotalVal !== null && Number.isFinite(itemsSumVal) && items.length > 0 && Math.abs(receiptTotalVal - itemsSumVal) > 0.05)
+  const diffVal = receiptTotalVal !== null && Number.isFinite(itemsSumVal) ? itemsSumVal - receiptTotalVal : null
+  const otherWarnings = (result.warnings ?? []).filter((w) => w.code !== 'TOTAL_MISMATCH')
 
   return (
     <section aria-label="System extraction" className="receipt-extraction">
-      <div className="receipt-extraction-head">
-        <h4>System extraction (read-only)</h4>
-      </div>
-
       <div className="receipt-extraction-group receipt-extraction-overview-grid">
         <Field label="Merchant">
           {result.merchant?.display_name || 'Not available'}{' '}
@@ -122,36 +120,51 @@ export const ReceiptExtractionPanel: React.FC<{ result: ReceiptExtractionResult 
         </details>
       )}
 
-      <div className="receipt-extraction-group receipt-extraction-totals-grid">
+      <div className={`receipt-extraction-group receipt-extraction-totals-grid${hasMismatch ? ' is-mismatch' : ''}`}>
         <Field label="Subtotal">{peso(result.subtotal) ?? 'Not available'}{result.subtotal_uncertain && <> <Badge>uncertain</Badge></>}</Field>
         {(result.discounts ?? []).map((line, index) => <AmountRow key={`discount-${index}`} label="Discount" line={line} sign="−" />)}
         {(result.adjustments ?? []).map((line, index) => (
           <AmountRow key={`adjustment-${index}`} label={ADJUSTMENT_LABELS[line.kind ?? 'other'] ?? 'Adjustment'} line={line} sign={line.direction === 'subtract' ? '−' : '+'} />
         ))}
-        <Field label="Total">{peso(result.total) ?? 'Not available'}{result.total_uncertain && <> <Badge>uncertain</Badge></>}</Field>
-      </div>
-
-      <div aria-label="Reconciliation" className={`receipt-extraction-reconciliation ${reconciliation?.status === 'mismatch' ? 'is-mismatch' : ''}`}>
-        <div className="receipt-reconciliation-header">
-          <div className="receipt-reconciliation-title">
-            <strong>Reconciliation</strong>
-            <Badge tone={statusTone(reconciliation?.status)}>{reconciliation?.status || 'Not available'}</Badge>
-          </div>
-          {reconciliation?.items_sum && <span className="receipt-extraction-sum">items sum {peso(reconciliation.items_sum)}</span>}
-        </div>
-        <div className="receipt-reconciliation-checks">
-          {Object.entries(reconciliation?.checks ?? {}).map(([check, status]) => (
-            <Badge key={check} tone={statusTone(status)}>{CHECK_LABELS[check] ?? check}: {status}</Badge>
-          ))}
-        </div>
-        {reconciliation?.duplicates_are_likely_genuine && (
-          <div className="receipt-extraction-caution">Counting the flagged duplicates makes the amounts reconcile, so they may be genuine repeat purchases.</div>
+        <Field label={hasMismatch ? 'Printed Total' : 'Total'}>
+          {peso(result.total) ?? 'Not available'}{result.total_uncertain && <> <Badge>uncertain</Badge></>}
+        </Field>
+        {hasMismatch && (
+          <>
+            <Field label="Extracted Items Sum">
+              <span>{peso(itemsSumVal) ?? 'Not available'}</span>
+            </Field>
+            <Field label="Discrepancy">
+              <span className="receipt-mismatch-diff">
+                {diffVal !== null ? `${diffVal > 0 ? '+' : ''}${peso(diffVal)}` : 'Mismatch'}
+                <Badge tone="bad">Mismatch</Badge>
+              </span>
+            </Field>
+          </>
         )}
       </div>
 
-      {(result.warnings?.length ?? 0) > 0 && (
+      {hasMismatch && (
+        <div className="receipt-mismatch-banner" role="alert">
+          <div className="receipt-mismatch-banner-head">
+            <AlertTriangle size={15} aria-hidden="true" />
+            <strong>Total Mismatch Detected</strong>
+          </div>
+          <p>
+            Extracted line items total <strong>{peso(itemsSumVal) ?? '₱0.00'}</strong>, which differs from the printed receipt total of <strong>{peso(receiptTotalVal) ?? 'Not available'}</strong>
+            {diffVal !== null ? ` (difference: ${diffVal > 0 ? '+' : ''}${peso(diffVal)})` : ''}.
+            Cross-check the receipt canvas image to verify if lines or discounts were missed by OCR.
+          </p>
+        </div>
+      )}
+
+      {otherWarnings.length > 0 && (
         <ul aria-label="Extraction warnings" className="receipt-extraction-warnings">
-          {result.warnings!.map((warning) => <li key={warning.code}><Badge>{warning.code}</Badge>{warning.message}</li>)}
+          {otherWarnings.map((warning) => (
+            <li key={warning.code}>
+              <Badge>{warning.code}</Badge> <span>{warning.message}</span>
+            </li>
+          ))}
         </ul>
       )}
     </section>
@@ -164,8 +177,9 @@ export const EvidenceSectionNav: React.FC<{
   selected: ReceiptEvidenceAssetRecord | null
   /** Blocks navigation while a section is loading: each move is an audited evidence read. */
   busy?: boolean
+  compact?: boolean
   onSelect: (asset: ReceiptEvidenceAssetRecord) => void
-}> = ({ assets, selected, busy = false, onSelect }) => {
+}> = ({ assets, selected, busy = false, compact = false, onSelect }) => {
   if (!selected || selected.kind !== 'source_frame') return null
   const sections = assets
     .filter((asset) => asset.kind === 'source_frame' && asset.attempt_number === selected.attempt_number)
@@ -173,11 +187,34 @@ export const EvidenceSectionNav: React.FC<{
   const index = sections.findIndex((asset) => asset.id === selected.id)
   if (index < 0) return null
   return (
-    <div className="evidence-section-nav">
-      <button type="button" className="evidence-nav-prev" disabled={busy || index === 0} onClick={() => onSelect(sections[index - 1])}>Previous section</button>
-      <strong className="evidence-nav-label">Section {index + 1} of {sections.length}</strong>
-      {selected.attempt_number ? <span className="evidence-section-nav-attempt">attempt {selected.attempt_number}{selected.is_current ? ' (current)' : ''}</span> : null}
-      <button type="button" className="evidence-nav-next" disabled={busy || index === sections.length - 1} onClick={() => onSelect(sections[index + 1])}>Next section</button>
+    <div className={`evidence-section-nav${compact ? ' is-compact' : ''}`}>
+      <button
+        type="button"
+        className="evidence-nav-prev"
+        disabled={busy || index === 0}
+        onClick={() => onSelect(sections[index - 1])}
+        aria-label="Previous section"
+      >
+        ◀ Prev
+      </button>
+      <strong className="evidence-nav-label">
+        {!compact && 'Section '}
+        {index + 1} of {sections.length}
+      </strong>
+      {!compact && selected.attempt_number ? (
+        <span className="evidence-section-nav-attempt">
+          attempt {selected.attempt_number}{selected.is_current ? ' (current)' : ''}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className="evidence-nav-next"
+        disabled={busy || index === sections.length - 1}
+        onClick={() => onSelect(sections[index + 1])}
+        aria-label="Next section"
+      >
+        Next ▶
+      </button>
     </div>
   )
 }

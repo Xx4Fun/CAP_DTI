@@ -95,6 +95,27 @@ describe('buildMonitoringMatrixWorkbook', () => {
     expect(longStoreSheet.getRow(7).height).toBeGreaterThan(48)
     expect(longStoreSheet.getCell('F7').alignment.wrapText).toBe(true)
   })
+
+  it('includes a visual legend bar on row 5, accented SRP reference column, and DTI signatory footer block', () => {
+    expect(String(value('A5'))).toContain('LEGEND:')
+    expect(sheet.getCell('E5').master.address).toBe('A5')
+    expect(sheet.getCell('E9').fill).toMatchObject({
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFEEF2FF' },
+    })
+    expect(sheet.getCell('E10').fill).toMatchObject({
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFE0E7FF' },
+    })
+    expect(String(value('A15'))).toContain('CERTIFICATION:')
+    expect(value('A16')).toBe('PREPARED / MONITORED BY:')
+    expect(value('B16')).toBe('REVIEWED & EVALUATED BY:')
+    expect(value('D16')).toBe('NOTED & APPROVED BY:')
+    expect(String(value('A17'))).toContain('Field Monitoring Officer')
+    expect(String(value('D17'))).toContain('Provincial Director')
+  })
 })
 
 describe('weeklyPriceStats', () => {

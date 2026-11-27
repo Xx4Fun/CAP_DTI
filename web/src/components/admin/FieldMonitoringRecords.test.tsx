@@ -10,11 +10,13 @@ vi.mock('../../services/adminApi', () => ({ adminApi: {
   getMonitoringRecords: vi.fn(), getMonitoringRecord: vi.fn(), getMonitoringSignature: vi.fn(),
   getFieldVerificationRequests: vi.fn(), cancelFieldVerification: vi.fn(), reopenFieldVerification: vi.fn(),
   getManagedUsers: vi.fn(), createAdditionalVisit: vi.fn(), assignFieldVerification: vi.fn(),
-  getMonitoringFindings: vi.fn(), getMonitoringExportMatrix: vi.fn(),
+  getMonitoringFindings: vi.fn(), getMonitoringExportMatrix: vi.fn(), getMonitoringImportCatalog: vi.fn(), importMonitoringRecords: vi.fn(),
 } }))
 
 vi.mock('../../utils/monitoringExcelExport', () => ({
   exportMonitoringMatrixExcel: vi.fn(),
+  downloadBlankMonitoringTemplateExcel: vi.fn(),
+  cleanCommodityName: (name: string) => ({ cleanedName: name, extractedUnit: null }),
 }))
 
 const record = {
@@ -403,5 +405,25 @@ describe('FieldMonitoringRecords', () => {
     expect(screen.queryByRole('button', { name: 'Open Legal Actions' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'LOI-2026-000041 · Violation confirmed' }))
     expect(onNavigate).toHaveBeenCalledWith('legal_actions', { source_notice: 41 })
+  })
+
+  it('opens the Smart Excel Price Monitoring Import wizard from the All Records toolbar', async () => {
+    vi.mocked(adminApi.getMonitoringImportCatalog).mockResolvedValue({
+      stores: [{ id: 2, store_name: 'Antique Central Market', address: 'San Jose de Buenavista' }],
+      commodities: [{ id: 3, commodity_name: 'Rice', unit: 'kg', category: 'Grains', regulatory_classification: 'Basic Necessities', baseline_price: 50 }],
+      aliases: [],
+      officers: [{ id: 7, name: 'Ana Officer', email: 'ana@dti.gov.ph', role: 'field_officer' }],
+    })
+    const user = userEvent.setup()
+    window.history.replaceState({}, '', '/?module=field_monitoring&monitor_tab=records')
+    render(<FieldMonitoringRecords />)
+    await screen.findByRole('table', { name: 'Accepted field monitoring visits' })
+
+    const importBtn = screen.getByRole('button', { name: 'Import from Excel' })
+    await user.click(importBtn)
+
+    expect(await screen.findByRole('dialog', { name: /Smart Excel Price Monitoring Import/i })).toBeInTheDocument()
+    expect(adminApi.getMonitoringImportCatalog).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/Drop Excel \(\.xlsx\) or CSV file here/i)).toBeInTheDocument()
   })
 })

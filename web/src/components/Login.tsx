@@ -106,7 +106,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess, onPwaRequired }) =
           {/* Header */}
           <div style={{ textAlign: 'center' }}>
             <img
-              src="/branding/dti-logo.svg"
+              src="/branding/dti-logo.png"
               alt="DTI Official Logo"
               style={{ width: '90px', height: 'auto', marginBottom: '1rem' }}
             />

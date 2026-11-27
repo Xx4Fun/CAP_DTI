@@ -737,7 +737,17 @@ export interface LegalNoticeRecord {
 export type LegalNoticeOutcome = 'explanation_accepted' | 'no_violation' | 'violation_confirmed' | 'partially_confirmed' | 'escalated_to_sco' | 'withdrawn'
 export type ItemDecision = 'confirmed' | 'not_confirmed'
 /** A notice summary shown read-only next to a monitoring visit or observation. */
-export interface NoticeSummary { id: number; notice_type: 'LOI' | 'SCO'; status: LegalNoticeState; control_number?: string | null; outcome?: LegalNoticeOutcome | null }
+export interface NoticeSummary {
+  id: number
+  notice_type: 'LOI' | 'SCO'
+  status: LegalNoticeState
+  control_number?: string | null
+  outcome?: LegalNoticeOutcome | null
+  delivery_state?: string | null
+  due_date_timestamp?: string | null
+  response_received_at?: string | null
+  overdue?: boolean
+}
 export interface ItemFinding { decision: 'no_action' | ItemDecision; reason: string | null; decided_at: string | null; decider?: { id: number; name: string } | null }
 
 export interface LegalSignatoryRecord {
@@ -771,6 +781,7 @@ export interface ConversationSummary {
   id: number
   store_name: string
   address: string
+  image_path?: string | null
   linked: boolean
   vendor: { id: number; name: string; email: string; is_active: boolean } | null
   unread_count: number
@@ -800,7 +811,7 @@ export interface ConversationNotice {
 }
 
 export interface ConversationThread {
-  store: Pick<ConversationSummary, 'id' | 'store_name' | 'address' | 'linked' | 'vendor'>
+  store: Pick<ConversationSummary, 'id' | 'store_name' | 'address' | 'linked' | 'vendor' | 'image_path'>
   messages: StoreMessageRecord[]
   /** Older messages exist before the first one returned. */
   has_more: boolean

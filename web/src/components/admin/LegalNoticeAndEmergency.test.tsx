@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { adminApi } from '../../services/adminApi'
@@ -74,18 +74,18 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     })
     const notice = { id: 4, monitoring_record_id: 14, notice_type: 'LOI' as const, status: 'draft' as const, delivery_state: 'not_recorded' as const, source_snapshot: { items: [{ id: 9, commodity_name: 'Rice', observed_price: 62, reference_value: 50 }] }, draft_payload: { recipient_name: 'Maria', recipient_title: 'Manager', recipient_email: null, address: 'San Jose', reason: null, legal_bases: [] }, internal_justification: null, intended_delivery_method: null, updated_at: '2026-09-07T00:00:00Z', readiness: {}, policy: { status: 'LEGAL_POLICY_UNAVAILABLE' as const, policy_version: null } }
     vi.mocked(adminApi.createLegalNotice).mockResolvedValue(notice)
-    vi.mocked(adminApi.updateLegalNotice).mockResolvedValue({ ...notice, internal_justification: 'Evaluator notes' })
+    vi.mocked(adminApi.updateLegalNotice).mockResolvedValue({ ...notice, draft_payload: { ...notice.draft_payload, recipient_title: 'Manager' } })
     const user = userEvent.setup()
     render(<LegalNoticeManager />)
     await screen.findByText('Rice')
-    // Before the draft exists the later sections explain what comes next instead of showing dead fields.
-    expect(screen.queryByLabelText('Internal justification')).not.toBeInTheDocument()
-    expect(screen.getAllByText(/Available after you start the draft/).length).toBe(2)
-    await user.click(screen.getAllByRole('button', { name: 'Start LOI draft' })[0])
+    // Sections are immediately available when opening a visit in Prepare Notice.
+    expect(screen.getByLabelText('Addressee (registered owner)')).toBeInTheDocument()
+    expect(screen.queryByText(/Available after you start the draft/)).not.toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: 'Prepare LOI' })[0])
     expect(adminApi.createLegalNotice).toHaveBeenCalledWith({ monitoring_record_id: 14, notice_type: 'LOI', item_ids: [9] })
-    await user.type(screen.getByLabelText('Internal justification'), 'Evaluator notes')
+    await user.type(screen.getByLabelText('Position'), 'Manager')
     expect(screen.queryByText('All changes saved')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Save Draft' }))
+    await user.click(screen.getByRole('button', { name: 'Save Progress' }))
     expect(await screen.findByText('All changes saved')).toBeInTheDocument()
   })
 
@@ -102,11 +102,11 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New notice' }))
     expect(await screen.findByRole('heading', { name: 'Needs review' })).toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: 'Start notice' }))
+    await user.click(await screen.findByRole('button', { name: 'Prepare Notice' }))
     expect(adminApi.getMonitoringRecords).toHaveBeenCalledWith(expect.objectContaining({ review: 'pending' }))
     expect(adminApi.getMonitoringRecord).toHaveBeenCalledWith(14)
     expect(await screen.findByRole('checkbox', { name: /Rice/ })).toBeChecked()
-    expect(screen.getAllByRole('button', { name: 'Start LOI draft' })[0]).toBeEnabled()
+    expect(screen.getAllByRole('button', { name: 'Prepare LOI' })[0]).toBeEnabled()
   })
 
   it('offers the existing open draft instead of starting a duplicate for the same visit', async () => {
@@ -122,10 +122,10 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     render(<LegalNoticeManager />)
 
     await user.click(await screen.findByRole('button', { name: 'New notice' }))
-    expect(screen.queryByRole('button', { name: 'Start notice' })).not.toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: 'Waiting on LOI draft' }))
+    expect(screen.queryByRole('button', { name: 'Prepare Notice' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Resume Draft' }))
     expect(adminApi.createLegalNotice).not.toHaveBeenCalled()
-    expect(await screen.findByRole('button', { name: 'Discard draft' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Cancel Preparation' })).toBeInTheDocument()
   })
 
   it('opens the existing notice when the server reports the visit already has one', async () => {
@@ -143,7 +143,7 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     render(<LegalNoticeManager />)
 
     await screen.findByText('Rice')
-    await user.click(screen.getAllByRole('button', { name: 'Start LOI draft' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Prepare LOI' })[0])
 
     expect(await screen.findByLabelText('Addressee (registered owner)')).toHaveValue('Maria')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -163,7 +163,7 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     render(<LegalNoticeManager />)
 
     await screen.findByText('Rice')
-    await user.click(screen.getAllByRole('button', { name: 'Start LOI draft' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Prepare LOI' })[0])
     expect(await screen.findByLabelText('Addressee (registered owner)')).toHaveValue('Registered Owner')
     expect(adminApi.getLegalNotice).toHaveBeenCalledWith(31)
     expect(adminApi.getLegalNotices).not.toHaveBeenCalledWith(expect.objectContaining({ store_id: 2 }))
@@ -185,7 +185,7 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     render(<LegalNoticeManager />)
 
     await screen.findByText('Rice')
-    await user.click(screen.getAllByRole('button', { name: 'Start LOI draft' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Prepare LOI' })[0])
 
     expect(await screen.findByLabelText('Addressee (registered owner)')).toHaveValue('Maria')
     expect(adminApi.getLegalNotices).toHaveBeenCalledWith({ store_id: 2, page: 1 })
@@ -254,7 +254,7 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     render(<><LegalNoticeManager /><AdminToastHost /></>)
 
     await screen.findByText('Rice')
-    await user.click(screen.getAllByRole('button', { name: 'Start LOI draft' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Prepare LOI' })[0])
     expect(screen.getByRole('button', { name: 'Issue Notice' })).toBeDisabled()
     expect(screen.getByText(/Issuing needs a LOI signatory/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open Official Preview' }))
@@ -295,7 +295,7 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     expect(screen.queryByRole('button', { name: /SCO.*Sweep/i })).not.toBeInTheDocument()
   })
 
-  it('counts the declared inclusive period and sets a 60-calendar-day end date', async () => {
+  it('counts the declared inclusive period', async () => {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
       timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
     }).formatToParts(new Date()).map(({ type, value }) => [type, value]))
@@ -311,9 +311,6 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
 
     expect(await screen.findByText('Day 1 of 2')).toBeInTheDocument()
     expect(screen.getByText('1 Day Remaining')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-10-08' } })
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Set 60-day end date' }))
-    expect(screen.getByLabelText('End date')).toHaveValue('2026-12-06')
   })
 
   it.each(['scheduled', 'expired'])('does not label a confirmed %s declaration as currently in effect', async (effectiveState) => {
@@ -424,8 +421,7 @@ describe('Legal Notice Engine & Emergency Protocol Enhancements', () => {
     expect(screen.getByText('Market A')).toBeInTheDocument()
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Refresh preparation' }))
-    expect(adminApi.prepareEmergency).toHaveBeenCalledWith(7)
+    expect(screen.queryByRole('button', { name: 'Refresh preparation' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: /reviewed the source week/i }))
     await user.click(screen.getByRole('button', { name: 'Confirm and activate' }))
     expect(adminApi.activateEmergency).toHaveBeenCalledWith(7, { confirmed: true, preparation_hash: 'b'.repeat(64) })

@@ -27,7 +27,7 @@ const result: ReceiptExtractionResult = {
 }
 
 describe('ReceiptExtractionPanel', () => {
-  it('shows every validated value read-only with uncertainty, duplicates, amounts, and reconciliation', () => {
+  it('shows every validated value read-only with uncertainty, duplicates, and amounts', () => {
     render(<ReceiptExtractionPanel result={result} />)
 
     const panel = screen.getByRole('region', { name: 'System extraction' })
@@ -43,14 +43,28 @@ describe('ReceiptExtractionPanel', () => {
     expect(within(panel).getByText('1 line(s) not treated as items')).toBeInTheDocument()
     expect(within(panel).getByText(/−₱1\.00 \(PROMO\)/)).toBeInTheDocument()
     expect(within(panel).getByText('Rounding')).toBeInTheDocument()
-    expect(within(panel).getByText('₱31.00')).toBeInTheDocument()
-    const reconciliation = within(panel).getByLabelText('Reconciliation')
-    expect(within(reconciliation).getByText('mismatch')).toBeInTheDocument()
-    expect(within(reconciliation).getByText('Expected vs total: mismatch')).toBeInTheDocument()
-    expect(within(reconciliation).getByText(/may be genuine repeat purchases/)).toBeInTheDocument()
+    expect(within(panel).getAllByText('₱31.00').length).toBeGreaterThanOrEqual(1)
+    expect(within(panel).getByText('Printed Total')).toBeInTheDocument()
+    expect(within(panel).getByText('Extracted Items Sum')).toBeInTheDocument()
+    expect(within(panel).getByText('Total Mismatch Detected')).toBeInTheDocument()
     expect(within(panel).getByText('POSSIBLE_DUPLICATE_LINES')).toBeInTheDocument()
     expect(within(panel).getByText('glare')).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  it('renders standard totals without mismatch alert when receipt total and items sum match', () => {
+    const matchingResult: ReceiptExtractionResult = {
+      ...result,
+      total: '15.50',
+      reconciliation: { status: 'matched', items_sum: '15.50' },
+      warnings: [],
+    }
+    render(<ReceiptExtractionPanel result={matchingResult} />)
+    const panel = screen.getByRole('region', { name: 'System extraction' })
+    expect(within(panel).getByText('Total')).toBeInTheDocument()
+    expect(within(panel).queryByText('Printed Total')).not.toBeInTheDocument()
+    expect(within(panel).queryByText('Extracted Items Sum')).not.toBeInTheDocument()
+    expect(within(panel).queryByText('Total Mismatch Detected')).not.toBeInTheDocument()
   })
 
   it('renders nothing for OCR results that are not structured extractions', () => {

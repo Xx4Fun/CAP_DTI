@@ -7,7 +7,7 @@ import type { ItemDecision, LegalNoticeOutcome, LegalNoticePage, LegalNoticeReco
 import type { NavigateTo } from './AdminShell'
 import { Fact, LegalNoticeDetail, StatusChip } from './LegalNoticeDetail'
 import { basisOf, COMPARISONS, DELIVERY_METHODS, humanize, overReference } from './legalNotice'
-import type { DeliveryMethod, DeliveryState, IssueOutcome, OfflineResponse } from './legalNotice'
+import type { DeliveryState, IssueOutcome, OfflineResponse } from './legalNotice'
 
 type View = 'review' | 'queue' | 'prepare' | 'issued' | 'detail'
 type IssuedStatus = '' | 'issued' | 'response_received' | 'closed' | 'cancelled'
@@ -24,6 +24,19 @@ const BASIS_GROUPS = [
   { key: 'penalty_procedure', label: 'Penalty and procedure', hint: 'The schedule of fines and the enforcement procedure.' },
   { key: 'other_law', label: 'Other law', hint: 'Select only if the evidence supports it. The system does not record price-tag or deceptive-sale findings.' },
 ]
+const DEFAULT_FINDINGS: Record<string, { reason: string; legal_bases: string[] }> = {
+  standard_srp: { reason: 'Prices above SRP', legal_bases: ['RA 7581 (Price Act)'] },
+  emergency_ceiling: { reason: 'Prices above price ceiling', legal_bases: ['RA 7581 (Price Act)'] },
+  previous_price_spike: { reason: 'Unreasonable increase over the previous verified price', legal_bases: ['RA 7581 (Price Act)'] },
+}
+const DEFAULT_REASONS = ['Prices above SRP', 'Prices above price ceiling', 'Unreasonable increase over the previous verified price']
+const DEFAULT_LEGAL_BASES = ['RA 7581 (Price Act)', 'RA 7394 (Consumer Act)', 'DAO No. 6, s. 2007', 'DO No. 18-122']
+const DEFAULT_BASIS_GROUPS: Record<string, string> = {
+  'RA 7581 (Price Act)': 'applicable_law',
+  'DAO No. 6, s. 2007': 'penalty_procedure',
+  'DO No. 18-122': 'penalty_procedure',
+  'RA 7394 (Consumer Act)': 'other_law',
+}
 
 /** Server readiness keys, in form order, with the section that fixes each one. */
 const READINESS = [
@@ -31,7 +44,6 @@ const READINESS = [
   { key: 'notice_type_and_basis', label: 'Reason and legal basis', section: 'legal-section-2' },
   { key: 'recipient_and_delivery', label: 'Recipient and delivery method', section: 'legal-section-3' },
   { key: 'evidence_and_attachments', label: 'Evidence', section: 'legal-section-4' },
-  { key: 'internal_justification', label: 'Internal justification', section: 'legal-section-5' },
 ] as const
 
 type CloseOutcome = Exclude<LegalNoticeOutcome, 'escalated_to_sco' | 'withdrawn'>
@@ -112,7 +124,7 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
   const [notice, setNotice] = useState<LegalNoticeRecord | null>(null)
   const [noticeType, setNoticeType] = useState<'LOI' | 'SCO'>('LOI')
   const [selectedIds, setSelectedIds] = useState<number[]>([])
-  const [form, setForm] = useState({ recipient_name: '', recipient_title: '', recipient_email: '', address: '', reason: '', legal_bases: [] as string[], intended_delivery_method: '', internal_justification: '' })
+  const [form, setForm] = useState({ recipient_name: '', recipient_title: '', recipient_email: '', address: '', reason: '', legal_bases: [] as string[], intended_delivery_method: 'portal', internal_justification: '' })
   const [preview, setPreview] = useState('')
   const [previewSize, setPreviewSize] = useState<'fit' | 'actual'>('fit')
   const [loading, setLoading] = useState(true)
@@ -161,16 +173,43 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
     && selectedBases.every((basis) => basis === 'emergency_ceiling')
   useEffect(() => { if (!notice && noticeType === 'SCO' && !scoAllowed) setNoticeType('LOI') }, [notice, noticeType, scoAllowed])
 
+  const initFromRecord = (value: MonitoringRecordRecord) => {
+    const groups = new Map<string | null, number[]>()
+    citable(value).forEach((item) => groups.set(basisOf(item), [...(groups.get(basisOf(item)) ?? []), item.id]))
+    const initialIds = [...groups.values()].sort((left, right) => right.length - left.length)[0] ?? []
+    const items = eligibleItems(value).filter((item) => initialIds.includes(item.id))
+    const bases = [...new Set(items.map(basisOf))]
+    const finding = bases.length === 1 && bases[0] ? DEFAULT_FINDINGS[bases[0]] : null
+    const ownerName = (value.store as { owner_name?: string | null }).owner_name || value.representative_name || ''
+    const autoType = value.protocol_mode === 'emergency' && bases.length === 1 && bases[0] === 'emergency_ceiling' ? 'SCO' : 'LOI'
+    setNoticeType(autoType)
+    const initialForm = {
+      recipient_name: ownerName,
+      recipient_title: value.representative_title || '',
+      recipient_email: '',
+      address: value.store.address || '',
+      reason: finding?.reason || '',
+      legal_bases: finding?.legal_bases ?? ['RA 7581 (Price Act)'],
+      intended_delivery_method: 'portal',
+      internal_justification: '',
+    }
+    setRecord(value)
+    setSelectedIds(initialIds)
+    if (!openedId.current) {
+      setForm(initialForm)
+      setSavedForm(JSON.stringify(initialForm))
+      setSaved(false)
+    }
+  }
+
   useEffect(() => {
     if (!sourceId) return
     void adminApi.getMonitoringRecord(sourceId).then((value) => {
       // A notice of another visit opened meanwhile (both named in the URL on reload): its own snapshot stays.
       if (noticeVisit.current && noticeVisit.current !== value.id) return
-      setRecord(value)
-      const groups = new Map<string | null, number[]>()
-      citable(value).forEach((item) => groups.set(basisOf(item), [...(groups.get(basisOf(item)) ?? []), item.id]))
-      setSelectedIds([...groups.values()].sort((left, right) => right.length - left.length)[0] ?? [])
+      initFromRecord(value)
     }).catch((reason) => setError(messageOf(reason, 'The source monitoring record could not be loaded.'))).finally(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceId])
 
   useEffect(() => {
@@ -220,14 +259,14 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
 
   const chooseVisit = async (id: number) => {
     setBusy(true); setError('')
-    try { const value = await adminApi.getMonitoringRecord(id); setRecord(value); setSelectedIds(citable(value).map((item) => item.id)); setView('prepare') }
+    try { const value = await adminApi.getMonitoringRecord(id); initFromRecord(value); setView('prepare') }
     catch (reason) { setError(messageOf(reason, 'The monitoring visit could not be loaded.')) }
     finally { setBusy(false) }
   }
 
   const formFrom = (value: LegalNoticeRecord) => ({
     recipient_name: value.draft_payload.recipient_name || '', recipient_title: value.draft_payload.recipient_title || '', recipient_email: value.draft_payload.recipient_email || '', address: value.draft_payload.address || '',
-    reason: value.draft_payload.reason || '', legal_bases: value.draft_payload.legal_bases ?? [], intended_delivery_method: value.intended_delivery_method || '', internal_justification: value.internal_justification || '',
+    reason: value.draft_payload.reason || '', legal_bases: value.draft_payload.legal_bases ?? [], intended_delivery_method: value.intended_delivery_method || 'portal', internal_justification: value.internal_justification || '',
   })
 
   // A draft's reason follows its evidence. One saved with another reason (or none) opens with the derived reason and
@@ -263,10 +302,19 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
 
   const edit = (changes: Partial<typeof form>) => { setSaved(false); setForm({ ...form, ...changes }) }
 
-  const createDraft = async () => {
-    if (!record || !selectedIds.length) return
+  const createDraft = async (): Promise<LegalNoticeRecord | null> => {
+    if (!record || !selectedIds.length) return null
+    const hadEdits = JSON.stringify(form) !== savedForm
+    const pendingForm = form
     setBusy(true); setError('')
-    try { openNotice(await adminApi.createLegalNotice({ monitoring_record_id: record.id, notice_type: noticeType, item_ids: selectedIds })); refreshLists(); toast.success('Draft started. Fill in the recipient and reason, then issue.') }
+    try {
+      let created = await adminApi.createLegalNotice({ monitoring_record_id: record.id, notice_type: noticeType, item_ids: selectedIds })
+      if (hadEdits && adminApi.updateLegalNotice) {
+        created = await adminApi.updateLegalNotice(created.id, { ...pendingForm, reason: pendingForm.reason || created.draft_payload.reason || null })
+      }
+      openNotice(created); refreshLists(); toast.success('Notice prepared. Fill in the recipient and reason, then issue.')
+      return created
+    }
     catch (reason) {
       // 409: this visit already has an open notice. Open it instead of stopping at an error.
       const response = (reason as { response?: { status?: number; data?: { existing_notice_id?: number } } }).response
@@ -278,41 +326,62 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
         replaceInList(existing)
         if (existing.status === 'draft') openDraft(existing); else reviewIssued(existing)
         toast.info(`This visit already has an open ${existing.notice_type}; it is opened here.`)
-      } else setError(messageOf(reason, 'The draft could not be created.'))
+        return existing.status === 'draft' ? existing : null
+      } else {
+        setError(messageOf(reason, 'The notice preparation could not be started.'))
+        return null
+      }
     }
     finally { setBusy(false) }
   }
 
-  /** Saves the draft and returns the server copy (with fresh readiness), or null when it failed. */
+  /** Saves the notice in preparation and returns the server copy (with fresh readiness), or null when it failed. */
   const save = async (): Promise<LegalNoticeRecord | null> => {
-    if (!notice) return null
+    if (!notice) {
+      const created = await createDraft()
+      if (created) setSaved(true)
+      return created
+    }
     setBusy(true); setSaved(false); setError('')
     try {
       const updated = await adminApi.updateLegalNotice(notice.id, { ...form, reason: form.reason || null })
-      setNotice(updated); setSaved(true); setSavedForm(JSON.stringify(form)); toast.success('Draft saved.')
+      setNotice(updated); setSaved(true); setSavedForm(JSON.stringify(form)); toast.success('Progress saved.')
       return updated
     } catch (reason) { setError(messageOf(reason, 'The draft could not be saved.')); return null }
     finally { setBusy(false) }
   }
 
-  // Server readiness reflects the last save; for a draft, re-evaluate the form-driven items live with the
+  // What the cited products support (policy.derived). Without it (an older draft or API) the reason stays a choice.
+  const derived = notice
+    ? (notice.status === 'draft' ? notice.policy?.derived ?? null : null)
+    : (selectedBases.length === 1 && selectedBases[0] ? DEFAULT_FINDINGS[selectedBases[0]] ?? null : null)
+  const reasonCorrected = !!derived && !!notice && (notice.draft_payload.reason || '') !== derived.reason
+  const suggestedBases = !!derived && derived.legal_bases.length === form.legal_bases.length && derived.legal_bases.every((basis) => form.legal_bases.includes(basis))
+  const basisGroups = notice ? notice.policy?.basis_groups : DEFAULT_BASIS_GROUPS
+  const availableReasons = notice ? (notice.policy?.reasons ?? []) : DEFAULT_REASONS
+  const availableLegalBases = notice ? (notice.policy?.legal_bases ?? []) : DEFAULT_LEGAL_BASES
+  const cited = notice ? (notice.source_snapshot.items ?? []) : eligible.filter((item) => selectedIds.includes(item.id))
+  const registeredOwner = notice ? notice.registered_owner_name : (record?.store as { owner_name?: string | null } | undefined)?.owner_name
+  const basisOption = (basis: string) => <label key={basis}><input type="checkbox" checked={form.legal_bases.includes(basis)} onChange={(event) => edit({ legal_bases: event.target.checked ? [...form.legal_bases, basis] : form.legal_bases.filter((value) => value !== basis) })}/>{basis}{derived?.legal_bases.includes(basis) && <em className="legal-derived-tag">Suggested from evidence</em>}</label>
+
+  // Server readiness reflects the last save; while in preparation, re-evaluate the form-driven items live with the
   // server's rules so the checklist ticks while typing. Issue still saves and re-checks on the server.
   const readiness = useMemo(() => {
     const saved = notice?.readiness ?? {}
-    if (!notice || notice.status !== 'draft') return saved
-    const basesRequired = notice.policy?.required_fields?.includes('legal_bases') ?? notice.notice_type === 'SCO'
+    if (notice && notice.status !== 'draft') return saved
+    const activeType = notice?.notice_type ?? noticeType
+    const basesRequired = notice?.policy?.required_fields?.includes('legal_bases') ?? activeType === 'SCO'
     return {
       ...saved,
       // Same facts the server checks; known from any record, so they never flicker off while details load.
-      case_reference: !!notice.monitoring_record_id,
-      evidence_and_attachments: (notice.source_snapshot?.items?.length ?? 0) > 0,
-      notice_type_and_basis: !!form.reason && (!basesRequired || form.legal_bases.length > 0),
-      recipient_and_delivery: !!form.recipient_name.trim() && !!form.address.trim() && !!form.intended_delivery_method,
-      internal_justification: !!form.internal_justification.trim(),
+      case_reference: notice ? !!notice.monitoring_record_id : !!record?.id,
+      evidence_and_attachments: notice ? (notice.source_snapshot?.items?.length ?? 0) > 0 : selectedIds.length > 0 && !mixedBases,
+      notice_type_and_basis: !!(form.reason || derived?.reason) && (!basesRequired || form.legal_bases.length > 0),
+      recipient_and_delivery: !!form.recipient_name.trim() && !!form.address.trim() && !!(form.intended_delivery_method || 'portal'),
     }
-  }, [notice, form])
-  const dirty = !!notice && notice.status === 'draft' && JSON.stringify(form) !== savedForm
-  const saveIfDirty = async () => dirty ? save() : notice
+  }, [notice, record, noticeType, selectedIds, mixedBases, form, derived])
+  const dirty = (!notice && !!record && JSON.stringify(form) !== savedForm) || (!!notice && notice.status === 'draft' && JSON.stringify(form) !== savedForm)
+  const saveIfDirty = async () => !notice ? save() : dirty ? save() : notice
 
   const showPreview = async () => {
     const current = await saveIfDirty()
@@ -640,19 +709,11 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
     })
   }
 
-  // What the cited products support (policy.derived). Without it (an older draft or API) the reason stays a choice.
-  const derived = notice?.status === 'draft' ? notice.policy?.derived ?? null : null
-  const reasonCorrected = !!derived && !!notice && (notice.draft_payload.reason || '') !== derived.reason
-  const suggestedBases = !!derived && derived.legal_bases.length === form.legal_bases.length && derived.legal_bases.every((basis) => form.legal_bases.includes(basis))
-  const basisGroups = notice?.policy?.basis_groups
-  const cited = notice?.source_snapshot.items ?? []
-  const basisOption = (basis: string) => <label key={basis}><input type="checkbox" checked={form.legal_bases.includes(basis)} onChange={(event) => edit({ legal_bases: event.target.checked ? [...form.legal_bases, basis] : form.legal_bases.filter((value) => value !== basis) })}/>{basis}{derived?.legal_bases.includes(basis) && <em className="legal-derived-tag">Suggested from evidence</em>}</label>
 
   const policyOff = !!notice && notice.policy?.status !== 'LEGAL_POLICY_AVAILABLE'
-  const missing = notice ? missingReadiness(readiness) : []
-  const issueHint = !notice ? 'Start a draft first.'
-    : policyOff ? (notice.signatory?.name ? POLICY_OFF : `Issuing needs a ${notice.notice_type} signatory. Set the name in Settings → Legal Signatories.`)
-    : missing.length ? `Still needed: ${missing[0].label}.` : dirty ? 'Unsaved edits are saved automatically when you issue.' : 'Ready to issue.'
+  const missing = missingReadiness(readiness)
+  const issueHint = policyOff ? (notice.signatory?.name ? POLICY_OFF : `Issuing needs a ${notice.notice_type} signatory. Set the name in Settings → Legal Signatories.`)
+    : missing.length ? `Still needed: ${missing[0].label}.` : (!notice || dirty) ? 'Unsaved edits are saved automatically when you issue.' : 'Ready to issue.'
 
   return <div className="legal-workspace">
     <nav className="legal-tabs" aria-label="Legal Actions views">
@@ -677,9 +738,9 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
         <main className="legal-form-stack">
           <header className="legal-view-heading">
             <div className="visit-review-title">
-              <button type="button" className="visit-review-back" onClick={() => goTo(notice ? 'queue' : 'review')}><ArrowLeft size={17} aria-hidden="true"/>{notice ? 'Back to drafts' : 'Back to visits'}</button>
+              <button type="button" className="visit-review-back" onClick={() => goTo(notice ? 'queue' : 'review')}><ArrowLeft size={17} aria-hidden="true"/>{notice ? 'Back to queue' : 'Back to visits'}</button>
               <h2>Prepare Notice</h2>
-              {notice ? <StatusChip notice={notice}/> : <span className="monitor-observation muted">Not started</span>}
+              {notice ? <StatusChip notice={notice}/> : <span className="monitor-observation muted">In Preparation</span>}
             </div>
             <span className="legal-protocol">Evaluator review required</span>
           </header>
@@ -696,43 +757,47 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
             {!notice && <div className="legal-start">
               <p>{selectedIds.length ? `Uses the ${selectedIds.length} selected product${selectedIds.length === 1 ? '' : 's'} in Evidence below.` : 'Select at least one product in Evidence below.'}</p>
               {mixedBases && <p role="alert">One notice states one claim. Products above the reference and products that only rose over the store's previous record need separate notices.</p>}
-              <button type="button" className="admin-button primary" disabled={!record || !selectedIds.length || mixedBases || busy} onClick={() => void createDraft()}>{busy ? 'Starting…' : `Start ${noticeType} draft`}</button>
+              <button type="button" className="admin-button primary" disabled={!record || !selectedIds.length || mixedBases || busy} onClick={() => void createDraft()}>{busy ? 'Preparing…' : `Prepare ${noticeType}`}</button>
             </div>}
-            {notice && <div className="legal-input-grid">
+            <div className="legal-input-grid">
               {derived ? <div className="legal-derived" role="group" aria-label="Reason for issuance">
                 <span>Reason for issuance</span>
-                <strong>{form.reason}<em className="legal-derived-tag">Determined from evidence</em></strong>
+                <strong>{form.reason || derived.reason}<em className="legal-derived-tag">Determined from evidence</em></strong>
                 <small className="legal-field-hint">{`${cited.length === 1 ? 'The cited product was' : `All ${cited.length} cited products were`} compared against the ${cited[0]?.reference_type === 'emergency_ceiling' ? 'price ceiling' : 'SRP'}; see Evidence below. A notice cannot state a different reason.`}</small>
                 {reasonCorrected && <small className="legal-unsaved">Corrected from the saved reason; save to record it.</small>}
               </div>
-                : <label>Reason for issuance<select value={form.reason} onChange={(event) => edit({ reason: event.target.value })}><option value="">Select reason</option>{(notice.policy?.reasons ?? []).map((reason) => <option key={reason} value={reason}>{reason}</option>)}</select></label>}
+                : <label>Reason for issuance<select value={form.reason} onChange={(event) => edit({ reason: event.target.value })}><option value="">Select reason</option>{availableReasons.map((reason) => <option key={reason} value={reason}>{reason}</option>)}</select></label>}
               <fieldset className="legal-basis-options"><legend>Approved legal bases</legend>
-                <small className="legal-field-hint">{notice.notice_type === 'SCO' ? 'Printed on the order.' : 'Kept on the record. The LOI form does not print legal bases.'}</small>
+                <small className="legal-field-hint">{(notice?.notice_type ?? noticeType) === 'SCO' ? 'Printed on the order.' : 'Kept on the record. The LOI form does not print legal bases.'}</small>
                 {basisGroups ? BASIS_GROUPS.map((group) => {
-                  const bases = (notice.policy?.legal_bases ?? []).filter((basis) => (basisGroups[basis] ?? 'other_law') === group.key)
+                  const bases = availableLegalBases.filter((basis) => (basisGroups[basis] ?? 'other_law') === group.key)
                   return bases.length > 0 && <div key={group.key} className="legal-basis-group" role="group" aria-label={group.label}><strong>{group.label}</strong><small>{group.hint}</small>{bases.map(basisOption)}</div>
-                }) : (notice.policy?.legal_bases ?? []).map(basisOption)}
+                }) : availableLegalBases.map(basisOption)}
                 {derived && !suggestedBases && <button type="button" className="text-button" onClick={() => edit({ legal_bases: derived.legal_bases })}>Reset to suggested</button>}
               </fieldset>
-            </div>}
+            </div>
           </Section>
 
           <Section id="legal-section-3" number="3" title="Recipient & Delivery" subtitle="Addressed to the establishment's registered owner and delivered through the vendor portal.">
             {notice?.recipient_review_required && <div className="legal-policy-lock" role="status"><strong>Store record changed · review recipient</strong><span>The store's vendor account or registered owner changed after this draft was prepared. Check the recipient details below, then confirm.</span><button type="button" className="admin-button secondary" disabled={busy} onClick={() => void confirmLinkedVendor()}>Confirm recipient</button></div>}
             {notice && !notice.linked_vendor_user_id && <div className="legal-policy-lock" role="status"><strong>No vendor account linked</strong><span>Notices are delivered through the vendor portal only. Invite a vendor account for this establishment before issuing.</span>{onNavigate && <button type="button" className="admin-button secondary" onClick={() => onNavigate('establishments_access')}>Open User Management</button>}</div>}
-            {notice ? <div className="legal-input-grid">
+            <div className="legal-input-grid">
               <label>Addressee (registered owner)<input value={form.recipient_name} aria-describedby="legal-owner-hint" onChange={(e) => edit({ recipient_name: e.target.value })}/></label>
               {form.recipient_name.length > RECIPIENT_NAME_LIMIT && <div className="legal-policy-lock legal-span-2" role="status"><strong>Too long for the printed form</strong><span>{`The printed addressee holds ${RECIPIENT_NAME_LIMIT} characters; this is ${form.recipient_name.length}. Enter the form representation of the registered name. The full registered name stays on record.`}</span></div>}
-              <small id="legal-owner-hint" className="legal-field-hint legal-span-2">{notice.registered_owner_name ? `Registered owner on record: ${notice.registered_owner_name}. Edit only to fit or correct the printed form.` : 'The store record has no registered owner. Enter the addressee from the official registration.'}</small>
+              <small id="legal-owner-hint" className="legal-field-hint legal-span-2">{registeredOwner ? `Registered owner on record: ${registeredOwner}. Edit only to fit or correct the printed form.` : 'The store record has no registered owner. Enter the addressee from the official registration.'}</small>
               <label>Position<input value={form.recipient_title} onChange={(e) => edit({ recipient_title: e.target.value })}/></label>
               <label>Email address<input type="email" value={form.recipient_email} readOnly aria-describedby="legal-email-hint"/></label>
               <small id="legal-email-hint" className="legal-field-hint legal-span-2">The linked vendor account's email is printed on the notice.</small>
-              <label>How the vendor receives it<select value={form.intended_delivery_method} onChange={(e) => edit({ intended_delivery_method: e.target.value })}><option value="">Select method</option><option value="portal">{DELIVERY_METHODS.portal.label}</option></select>{form.intended_delivery_method && <small className="legal-field-hint">{DELIVERY_METHODS[form.intended_delivery_method as DeliveryMethod]?.help}</small>}</label>
+              <div className="legal-derived">
+                <span>Delivery method</span>
+                <strong>{DELIVERY_METHODS.portal.label}</strong>
+                <small className="legal-field-hint">{DELIVERY_METHODS.portal.help}</small>
+              </div>
               <label className="legal-span-2">Establishment address<input value={form.address} onChange={(e) => edit({ address: e.target.value })}/></label>
-            </div> : <p className="legal-placeholder">Available after you start the draft. Contacts are prefilled from the visit.</p>}
+            </div>
           </Section>
 
-          <Section id="legal-section-4" number="4" title="Evidence & Attachments" subtitle="Monitoring evidence is original; supplemental files can be removed while drafting.">
+          <Section id="legal-section-4" number="4" title="Evidence & Attachments" subtitle="Monitoring evidence is original; supplemental files can be removed while in preparation.">
             <div className="legal-evidence-list">
               {!notice && eligible.map((item) => <label key={item.id}><input type="checkbox" checked={selectedIds.includes(item.id)} disabled={!citable(record!).includes(item)} onChange={(event) => setSelectedIds(event.target.checked ? [...selectedIds, item.id] : selectedIds.filter((id) => id !== item.id))}/><span><strong>{item.bulletin?.commodity_name || `SRP #${item.srp_id}`}</strong><small>Observed ₱{Number(item.recorded_price).toFixed(2)} · captured reference ₱{Number(item.reference_value).toFixed(2)} · {item.reference_label || 'Reference label not recorded'}</small><small>{overReference(Number(item.recorded_price), Number(item.reference_value))}</small></span><span className="legal-evidence-tags"><span className="monitor-observation attention">{COMPARISONS[basisOf(item) ?? ''] ?? 'Above reference'}</span><span className="legal-locked">{item.finding && item.finding.decision !== 'no_action' ? 'Decided' : 'Original'}</span></span></label>)}
               {notice?.source_snapshot.items.map((item, index) => <div className="legal-snapshot-evidence" key={String(item.id ?? index)}><span><strong>{String(item.commodity_name || `Item #${item.id || index + 1}`)}</strong><small>Observed ₱{Number(item.observed_price).toFixed(2)} · captured reference ₱{Number(item.reference_value).toFixed(2)} · {String(item.reference_label || 'Reference label not recorded')}</small><small>{overReference(Number(item.observed_price), Number(item.reference_value))}</small></span><span className="legal-evidence-tags"><span className="monitor-observation attention">{COMPARISONS[String(item.finding_basis ?? item.reference_type ?? '')] ?? 'Above reference'}</span><span className="legal-locked">Original</span></span></div>)}
@@ -740,27 +805,21 @@ export const LegalNoticeManager = ({ onNavigate }: { onNavigate?: NavigateTo } =
             {notice && <><label className="legal-upload"><Paperclip size={18}/>Add supplemental PDF, JPEG, or PNG<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => void addAttachment(event.target.files?.[0])}/></label>{notice.attachments?.map((attachment) => <div className="legal-attachment" key={attachment.id}><span>{attachment.original_name}</span><button type="button" aria-label={`Remove ${attachment.original_name}`} onClick={() => void removeAttachment(attachment.id)}><X size={16}/></button></div>)}</>}
           </Section>
 
-          <Section id="legal-section-5" number="5" title="Internal Justification" subtitle="Your internal rationale; not printed on the notice.">
-            {notice ? <label>Internal justification<textarea rows={4} value={form.internal_justification} onChange={(e) => edit({ internal_justification: e.target.value })} maxLength={2000}/></label> : <p className="legal-placeholder">Available after you start the draft.</p>}
-          </Section>
         </main>
 
         <aside className="legal-issuance-panel" aria-label="Issuance Panel">
           <h3>Issuance Panel</h3>
-          <div className="legal-status"><span>Status</span><strong>{notice?.status === 'draft' ? 'Drafting' : notice ? humanize(notice.status) : 'Not started'}</strong></div>
-          {!notice && <button type="button" className="admin-button primary" disabled={!record || !selectedIds.length || mixedBases || busy} onClick={() => void createDraft()}>{`Start ${noticeType} draft`}</button>}
-          {notice && <>
-            <h4>Checklist</h4>
-            <ul className="legal-checklist">{READINESS.map((item) => <li key={item.key} className={readiness[item.key] ? 'done' : ''}>{readiness[item.key] ? <><Check size={16}/>{item.label}</> : <button type="button" onClick={() => focusSection(item.section)}><span aria-hidden="true"/>{item.label}</button>}</li>)}</ul>
-            <div className="legal-panel-meta"><span>Assigned evaluator</span><strong>{notice.preparer?.name || record?.officer.name || 'Not assigned'}</strong><span>Last saved</span><strong>{new Date(notice.updated_at).toLocaleString()}</strong>{saved && !dirty && <em><Check size={14}/>All changes saved</em>}</div>
-            <button type="button" className="admin-button secondary" disabled={busy} onClick={() => void save()}><Save size={17}/>Save Draft</button>
-            <button type="button" className="admin-button secondary" disabled={busy} onClick={() => void showPreview()}><Eye size={17}/>Open Official Preview</button>
-            {notice.status === 'draft' && <div className="legal-signature-choice"><span>Signatory</span><strong>{notice.signatory?.name || 'Not set in Settings'}</strong>{notice.signatory?.has_signature ? <label><input type="checkbox" checked={applySignature} onChange={(event) => setApplySignature(event.target.checked)}/>Apply this official&apos;s e-signature</label> : <small>No e-signature uploaded; the printed copy is signed by hand.</small>}</div>}
-          </>}
+          <div className="legal-status"><span>Status</span><strong>{!notice || notice.status === 'draft' ? 'In Preparation' : humanize(notice.status)}</strong></div>
+          <h4>Checklist</h4>
+          <ul className="legal-checklist">{READINESS.map((item) => <li key={item.key} className={readiness[item.key] ? 'done' : ''}>{readiness[item.key] ? <><Check size={16}/>{item.label}</> : <button type="button" onClick={() => focusSection(item.section)}><span aria-hidden="true"/>{item.label}</button>}</li>)}</ul>
+          <div className="legal-panel-meta"><span>Assigned evaluator</span><strong>{notice?.preparer?.name || record?.officer.name || 'Not assigned'}</strong>{notice && <><span>Last saved</span><strong>{new Date(notice.updated_at).toLocaleString()}</strong></>}{saved && !dirty && <em><Check size={14}/>All changes saved</em>}</div>
+          <button type="button" className="admin-button secondary" disabled={busy || (!notice && (!record || !selectedIds.length || mixedBases))} onClick={() => void save()}><Save size={17}/>Save Progress</button>
+          <button type="button" className="admin-button secondary" disabled={busy || (!notice && (!record || !selectedIds.length || mixedBases))} onClick={() => void showPreview()}><Eye size={17}/>Open Official Preview</button>
+          {(!notice || notice.status === 'draft') && <div className="legal-signature-choice"><span>Signatory</span><strong>{notice?.signatory?.name || 'Not set in Settings'}</strong>{notice?.signatory?.has_signature ? <label><input type="checkbox" checked={applySignature} onChange={(event) => setApplySignature(event.target.checked)}/>Apply this official&apos;s e-signature</label> : <small>No e-signature uploaded; the printed copy is signed by hand.</small>}</div>}
           {error && view === 'prepare' && <p className="legal-panel-error" aria-live="polite">{error}</p>}
-          <button type="button" className="admin-button primary" disabled={!notice || policyOff || busy} onClick={() => void requestIssue()}><Send size={17}/>Issue Notice</button>
+          <button type="button" className="admin-button primary" disabled={(!notice && (!record || !selectedIds.length || mixedBases)) || policyOff || busy} onClick={() => void requestIssue()}><Send size={17}/>Issue Notice</button>
           <p className="legal-issue-hint">{issueHint}</p>
-          {notice?.status === 'draft' && <button type="button" className="text-button legal-discard" disabled={busy} onClick={() => cancelNotice(notice)}>Discard draft</button>}
+          {notice?.status === 'draft' && <button type="button" className="text-button legal-discard" disabled={busy} onClick={() => cancelNotice(notice)}>Cancel Preparation</button>}
         </aside>
       </div>}
 
@@ -798,16 +857,52 @@ function VisitPicker({ page, search, busy, onSearch, onPage, onChoose, onNoActio
 }) {
   return <section className="legal-queue legal-visit-picker" aria-labelledby="legal-visit-picker-title">
     <header><div><h2 id="legal-visit-picker-title">Needs review</h2><p>Accepted visits with flagged products DTI has not decided yet. Start a notice, or record that no action is needed.</p></div></header>
+
     <label className="legal-visit-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="Search visits" placeholder="Search store or officer…" value={search} onChange={(event) => onSearch(event.target.value)}/></label>
     {!page ? <div className="legal-loading" aria-label="Loading visits"/> : page.data.length ? <>
-      <div className="legal-table-card"><div className="legal-table-wrap"><table className="admin-data-table"><thead><tr><th>Establishment</th><th>Visit</th><th>Undecided products</th><th><span className="sr-only">Action</span></th></tr></thead><tbody>{page.data.map((visit) => <tr key={visit.id}>
+      <div className="legal-table-card"><div className="legal-table-wrap"><table className="admin-data-table"><thead><tr><th>Establishment</th><th>Visit</th><th>Undecided</th><th>Proceeding Status</th><th><span className="sr-only">Action</span></th></tr></thead><tbody>{page.data.map((visit) => <tr key={visit.id}>
         <td><strong>{visit.store.store_name}</strong><small>{visit.store.address}</small></td>
         <td>#{visit.id} · {new Date(visit.finalized_at).toLocaleDateString()}<small>{visit.officer.name}</small></td>
-        <td>{visit.undecided_item_ids?.length ?? visit.anomaly_count ?? 0}</td>
+        <td><span className="legal-count-pill">{visit.undecided_item_ids?.length ?? visit.anomaly_count ?? 0}</span></td>
+        <td>{visit.open_notice ? (
+          <div className="legal-proceeding-status">
+            {visit.open_notice.status === 'draft' ? (
+              <>
+                <span className="monitor-observation muted">Draft in Progress</span>
+                <small>Unissued {visit.open_notice.notice_type}</small>
+              </>
+            ) : visit.open_notice.status === 'response_received' ? (
+              <>
+                <span className="monitor-observation compliant">Response Received</span>
+                <small>{visit.open_notice.control_number || visit.open_notice.notice_type} · Review pending</small>
+              </>
+            ) : visit.open_notice.overdue ? (
+              <>
+                <span className="monitor-observation attention">Notice Overdue</span>
+                <small>{visit.open_notice.control_number || visit.open_notice.notice_type} · Ready for escalation</small>
+              </>
+            ) : (
+              <>
+                <span className="monitor-observation neutral">{visit.open_notice.notice_type} Issued</span>
+                <small>{visit.open_notice.control_number || visit.open_notice.notice_type}{visit.open_notice.due_date_timestamp ? ` · Due ${new Date(visit.open_notice.due_date_timestamp).toLocaleDateString()}` : ''}</small>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="legal-proceeding-status">
+            <span className="monitor-observation muted">Unaddressed</span>
+            <small>No notice prepared</small>
+          </div>
+        )}</td>
         <td><div className="legal-row-actions">{visit.open_notice
-          // One open notice per visit: both actions wait until it is closed or cancelled.
-          ? <button type="button" className="legal-waiting-btn" onClick={() => onOpenExisting(visit.open_notice!.id)}>{`Waiting on ${visit.open_notice.control_number || `${visit.open_notice.notice_type} draft`}`}</button>
-          : <><button type="button" className="legal-primary-btn" disabled={busy} onClick={() => onChoose(visit.id)}>Start notice</button><button type="button" disabled={busy} onClick={() => onNoAction(visit)}>No action needed</button></>}</div></td>
+          ? (visit.open_notice.status === 'draft' ? (
+              <button type="button" className="admin-button secondary legal-resume-btn" onClick={() => onOpenExisting(visit.open_notice!.id)} title={`Resume draft ${visit.open_notice.notice_type}`}>Resume Draft</button>
+            ) : visit.open_notice.status === 'response_received' ? (
+              <button type="button" className="admin-button primary legal-review-btn" onClick={() => onOpenExisting(visit.open_notice!.id)} title={`Review response for ${visit.open_notice.control_number || visit.open_notice.notice_type}`}>Review Response</button>
+            ) : (
+              <button type="button" className="admin-button secondary legal-view-btn" onClick={() => onOpenExisting(visit.open_notice!.id)} title={`View notice ${visit.open_notice.control_number || visit.open_notice.notice_type}`}>View Notice &rarr;</button>
+            ))
+          : <><button type="button" className="legal-primary-btn" disabled={busy} onClick={() => onChoose(visit.id)}>Prepare Notice</button><button type="button" disabled={busy} onClick={() => onNoAction(visit)}>No action needed</button></>}</div></td>
       </tr>)}</tbody></table></div></div>
       {page.last_page > 1 && <nav className="legal-pager" aria-label="Visit pages"><button type="button" disabled={page.current_page <= 1} onClick={() => onPage(page.current_page - 1)}>Previous</button><span>Page {page.current_page} of {page.last_page}</span><button type="button" disabled={page.current_page >= page.last_page} onClick={() => onPage(page.current_page + 1)}>Next</button></nav>}
     </>
@@ -892,7 +987,7 @@ function ListControls({ kind, status, search, storeFilter, page, onStatus, onSea
 }
 
 const Queue = ({ notices, controls, onOpen, onStart, onDiscard, issued = false }: { notices: LegalNoticeRecord[]; controls?: ReactNode; onOpen: (notice: LegalNoticeRecord) => void; onStart?: () => void; onDiscard?: (notice: LegalNoticeRecord) => void; issued?: boolean }) => <section className="legal-queue">
-  <header><div><h2>{issued ? 'Issued & Responses' : 'Action Queue'}</h2><p>{issued ? 'Issued notices, delivery, deadlines, and vendor responses.' : 'Drafts waiting to be finished and issued.'}</p></div>{onStart && <button type="button" className="admin-button primary" onClick={onStart}><FilePenLine size={16}/>New notice</button>}</header>
+  <header><div><h2>{issued ? 'Issued & Responses' : 'Action Queue'}</h2><p>{issued ? 'Issued notices, delivery, deadlines, and vendor responses.' : 'Notices in preparation waiting to be reviewed and issued.'}</p></div>{onStart && <button type="button" className="admin-button primary" onClick={onStart}><FilePenLine size={16}/>New notice</button>}</header>
   {controls}
   {notices.length ? <div className="legal-table-card"><div className="legal-table-wrap"><table className="admin-data-table"><thead><tr><th>Reference</th><th>Establishment</th><th>Type</th><th>Status</th><th>{issued ? 'Deadline' : 'Delivery'}</th><th><span className="sr-only">Action</span></th></tr></thead><tbody>{notices.map((notice) => <tr key={notice.id}>
     <td><strong>{notice.control_number || `Draft #${notice.id}`}</strong><small>{notice.preparer?.name || 'Not assigned'} · {new Date(notice.issued_at || notice.updated_at).toLocaleDateString()}</small></td>
@@ -900,7 +995,7 @@ const Queue = ({ notices, controls, onOpen, onStart, onDiscard, issued = false }
     <td>{notice.notice_type}</td>
     <td><StatusChip notice={notice}/>{issued && <small>{humanize(notice.delivery_state)}</small>}</td>
     <td>{issued ? (notice.due_date_timestamp ? new Date(notice.due_date_timestamp).toLocaleString() : 'Starts after delivery') : humanize(notice.delivery_state)}</td>
-    <td><div className="legal-row-actions"><button type="button" onClick={() => onOpen(notice)}>{notice.status === 'draft' ? 'Continue draft' : 'Open'}</button>{onDiscard && notice.status === 'draft' && <button type="button" className="legal-danger-button" aria-label={`Discard ${notice.control_number || `Draft #${notice.id}`}`} onClick={() => onDiscard(notice)}>Discard</button>}</div></td>
+    <td><div className="legal-row-actions"><button type="button" onClick={() => onOpen(notice)}>{notice.status === 'draft' ? 'Continue Preparation' : 'Open'}</button>{onDiscard && notice.status === 'draft' && <button type="button" className="legal-danger-button" aria-label={`Discard ${notice.control_number || `Draft #${notice.id}`}`} onClick={() => onDiscard(notice)}>Discard</button>}</div></td>
   </tr>)}</tbody></table></div></div>
     : <div className="legal-empty"><FileText size={28}/><strong>{issued ? 'No issued notices' : 'No drafts in the queue'}</strong><span>{issued ? 'Issued notices appear here.' : 'Start a new notice from an accepted monitoring visit.'}</span></div>}
 </section>

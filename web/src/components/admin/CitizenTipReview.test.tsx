@@ -124,12 +124,12 @@ describe('CitizenTipReview - Formal Receipt OCR Review Queue Workspace', () => {
     expect(adminApi.getReportPage).toHaveBeenLastCalledWith(expect.objectContaining({ filter: 'violations' }))
   })
 
-  it('opens detected violations first and exposes the confirmed findings queue separately', async () => {
+  it('opens all reports first and exposes the workflow queues in order', async () => {
     render(<CitizenTipReview />)
     await screen.findByText('RPT-2026-001')
     const tabs = within(screen.getByRole('group', { name: 'Report status' })).getAllByRole('button')
     expect(tabs.map(tab => tab.textContent?.replace(/\d+$/, '').trim())).toEqual([
-      'Violations', 'Confirmed Findings', 'No Violations', 'For Review', 'With Field Officer', 'Rejected', 'All',
+      'All', 'For Review', 'Violations', 'With Field Officer', 'Confirmed Findings', 'No Violations', 'Rejected',
     ])
     expect(tabs[0]).toHaveAttribute('aria-pressed', 'true')
     await userEvent.setup().click(tabs[1])
@@ -145,7 +145,6 @@ describe('CitizenTipReview - Formal Receipt OCR Review Queue Workspace', () => {
     expect(screen.getByText('Automatically resolved')).toBeInTheDocument()
     expect(screen.queryByText('OCR FLAG — REVIEW')).not.toBeInTheDocument()
     expect(screen.queryByText(/Final determination rests with the review officer/)).not.toBeInTheDocument()
-    expect(screen.getByText('Automatic assessment snapshot')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Record finding' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Decision reason / Verification Note')).not.toBeInTheDocument()
   })
@@ -266,7 +265,6 @@ describe('CitizenTipReview - Formal Receipt OCR Review Queue Workspace', () => {
     expect(fireEvent.wheel(viewport, { deltaY: -100 })).toBe(true)
 
     // Right column OCR breakdown & action buttons
-    expect(screen.getByText(/Formal receipt \| Consumer report/i)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Raw OCR and system-extracted information' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'DTI evaluator findings and decision' })).toBeInTheDocument()
     expect(screen.getAllByText(/Super Extra Rice 1kg/i).length).toBeGreaterThan(0)
@@ -482,10 +480,7 @@ describe('CitizenTipReview - Formal Receipt OCR Review Queue Workspace', () => {
     expect(await screen.findByRole('button', { name: /Stitched preview/i })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: /source frame/i })).toBeInTheDocument()
     expect(adminApi.getReportEvidenceAsset).toHaveBeenCalledWith(101, 703)
-    expect(screen.getByText(/Continuity: ready/i)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'OCR processing diagnostics' })).toBeInTheDocument()
-    expect(screen.getByText(/PRIMARY SAVED PASS/)).toBeInTheDocument()
-    expect(screen.getByText(/ALTERNATE SAVED PASS/)).toBeInTheDocument()
+    expect(screen.getByText('Receipt Sections')).toBeInTheDocument()
 
     const findings = screen.getAllByRole('combobox', { name: /Finding for/i })
     await user.selectOptions(findings[0], 'confirmed_violation')
@@ -528,7 +523,7 @@ describe('CitizenTipReview - Formal Receipt OCR Review Queue Workspace', () => {
     render(<CitizenTipReview />)
     await user.click(await screen.findByText('RPT-2026-001'))
 
-    expect(await screen.findByText(/Continuity: Not available · Merchant: Not available/)).toBeInTheDocument()
+    expect(await screen.findByText('Receipt Sections')).toBeInTheDocument()
     const sardinesPrice = screen.getByRole('spinbutton', { name: /Receipt unit price for SARDINES 155G/i })
     const cobraPrice = screen.getByRole('spinbutton', { name: /Receipt unit price for COBRA 350ML/i })
     expect(sardinesPrice).toHaveValue(null)
@@ -581,7 +576,6 @@ describe('CitizenTipReview - Formal Receipt OCR Review Queue Workspace', () => {
     expect(screen.getByText('Legacy sugar')).toBeInTheDocument()
     expect(screen.getByText('93% measured')).toBeInTheDocument()
     expect(screen.getAllByText('Confidence unavailable')).toHaveLength(2)
-    expect(screen.getAllByText(/"raw_text": "\?\?\?"/).length).toBeGreaterThan(0)
   })
 
   it('uses persisted guided receipt items instead of inventing an item from raw OCR metadata', async () => {
@@ -866,11 +860,8 @@ describe('CitizenTipReview - Formal Receipt OCR Review Queue Workspace', () => {
     const user = userEvent.setup()
     render(<CitizenTipReview />)
 
-    // Verify "Edited" badge in the queue table row
-    expect(await screen.findByText('Edited')).toBeInTheDocument()
-
     // Open report
-    await user.click(screen.getByText('RPT-2026-001'))
+    await user.click(await screen.findByText('RPT-2026-001'))
 
     // Verify detail header and item badge
     expect(screen.getAllByText('Edited by Consumer').length).toBeGreaterThanOrEqual(1)

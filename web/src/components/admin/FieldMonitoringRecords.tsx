@@ -2,9 +2,10 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, use
 import {
   AlertCircle, AlertTriangle, ArrowLeft, ArrowRight, Boxes, Building2, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert,
   ClipboardList, Clock, Eye, FileSignature, FileSpreadsheet, FileText, History, LayoutGrid, List, MapPin, MessageSquare, RefreshCw, RotateCcw, Search, ShieldAlert,
-  ShieldCheck, Store, Table, TrendingUp, TriangleAlert, User, UserCheck, UserPlus, X, XCircle,
+  ShieldCheck, Store, Table, TrendingUp, TriangleAlert, Upload, User, UserCheck, UserPlus, X, XCircle,
 } from 'lucide-react'
 import { adminApi } from '../../services/adminApi'
+import { MonitoringExcelImportModal } from './MonitoringExcelImportModal'
 import type {
   FieldVerificationRequestPage, MonitoringEstablishmentProfile, MonitoringEstablishmentSummary,
   ManagedUserRecord, MonitoringPeriodPreset,
@@ -65,6 +66,7 @@ export function FieldMonitoringRecords({ onNavigate }: { onNavigate?: (module: '
   const [observation, setObservation] = useState<ObservationStatus>((params.get('observation') as ObservationStatus) || 'all')
   const [recordPeriod, setRecordPeriod] = useState<MonitoringPeriodPreset>((params.get('record_period') as MonitoringPeriodPreset) || 'all_time')
   const [exportingMatrix, setExportingMatrix] = useState(false)
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false)
   const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>((params.get('verification_status') as VerificationStatus) || 'all')
   const [period, setPeriod] = useState<MonitoringPeriodPreset>((params.get('period') as MonitoringPeriodPreset) || 'last_4_weeks')
   const [customDateFrom, setCustomDateFrom] = useState(params.get('date_from') || '')
@@ -454,12 +456,21 @@ export function FieldMonitoringRecords({ onNavigate }: { onNavigate?: (module: '
       onSearch={(value) => { setSearches((current) => ({ ...current, records: value })); setRecordPage(1) }}
       onPeriodChange={(value) => { setRecordPeriod(value); setRecordPage(1); updateUrl({ record_period: value === 'all_time' ? null : value }) }}
       onExportExcel={handleExportExcel}
+      onImportExcel={() => setIsImportModalOpen(true)}
       onRefresh={loadRecords} onOpen={openRecord} onPage={setRecordPage} /></div>}
     {tab === 'verification' && <div role="tabpanel" id="monitor-panel-verification" aria-labelledby="monitor-tab-verification"><VerificationView page={verification} loading={loading} search={searches.verification} status={verificationStatus} scope={verificationStoreName} pending={pendingRequest}
       onClearScope={() => { setVerificationStore(null); setVerificationStoreName(''); updateUrl({ verification_store: null }) }} onSearch={(value) => { setSearches((current) => ({ ...current, verification: value })); setVerificationPage(1) }} onStatus={(value) => { setVerificationStatus(value); setVerificationPage(1); updateUrl({ verification_status: value === 'all' ? null : value }) }}
       onRefresh={loadVerification} onOpenRecord={openRecord} onPage={setVerificationPage}
       onCancel={async (id) => { setPendingRequest(id); setError(''); try { await adminApi.cancelFieldVerification(id); await loadVerification() } catch (reason) { setError(message(reason)) } finally { setPendingRequest(null) } }}
       onReopen={async (id) => { setPendingRequest(id); setError(''); try { await adminApi.reopenFieldVerification(id); await loadVerification() } catch (reason) { setError(message(reason)) } finally { setPendingRequest(null) } }} /></div>}
+    <MonitoringExcelImportModal
+      isOpen={isImportModalOpen}
+      onClose={() => setIsImportModalOpen(false)}
+      onImported={() => {
+        void loadRecords()
+        void loadEstablishments()
+      }}
+    />
     </div>
   )
 }
@@ -871,9 +882,9 @@ function EstablishmentsView({ workspace, loading, search, routineStatus, additio
   </>
 }
 
-function RecordsView({ page, loading, search, period, exporting, onSearch, onPeriodChange, onExportExcel, onRefresh, onOpen, onPage }: {
+function RecordsView({ page, loading, search, period, exporting, onSearch, onPeriodChange, onExportExcel, onImportExcel, onRefresh, onOpen, onPage }: {
   page: MonitoringRecordPage; loading: boolean; search: string; period: MonitoringPeriodPreset; exporting: boolean
-  onSearch: (value: string) => void; onPeriodChange: (value: MonitoringPeriodPreset) => void; onExportExcel: () => void; onRefresh: () => void; onOpen: (id: number) => void; onPage: (page: number) => void
+  onSearch: (value: string) => void; onPeriodChange: (value: MonitoringPeriodPreset) => void; onExportExcel: () => void; onImportExcel: () => void; onRefresh: () => void; onOpen: (id: number) => void; onPage: (page: number) => void
 }) {
   return <>
     <section className="field-monitor-controls-unified" aria-label="Monitoring record filters">
@@ -934,6 +945,17 @@ function RecordsView({ page, loading, search, period, exporting, onSearch, onPer
       >
         <FileSpreadsheet size={15} aria-hidden="true" />
         <span>{exporting ? 'Exporting...' : 'Export to Excel'}</span>
+      </button>
+
+      <button
+        type="button"
+        className="records-import-btn"
+        onClick={onImportExcel}
+        aria-label="Import from Excel"
+        title="Import historical DTI Price Monitoring records from Excel or CSV"
+      >
+        <Upload size={15} aria-hidden="true" />
+        <span>Import from Excel</span>
       </button>
 
       <button type="button" className="unified-refresh-btn" onClick={onRefresh} aria-label="Refresh">

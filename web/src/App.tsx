@@ -42,6 +42,7 @@ function App() {
   const [reauthenticationOpen, setReauthenticationOpen] = useState(false);
   const [reauthenticationError, setReauthenticationError] = useState('');
   const [pwaHandoff, setPwaHandoff] = useState<'field' | 'vendor' | null>(null);
+  const [nonDtiLogoutConfirm, setNonDtiLogoutConfirm] = useState(false);
   const logoutInProgress = useRef(false);
   const sessionNoticeActive = useRef(false);
 
@@ -430,7 +431,7 @@ function App() {
             <span className="user-name">{user.name}</span>
             <span className="user-role">{user.role.toUpperCase().replace('_', ' ')}</span>
           </div>
-          <button onClick={() => void handleLogout('manual')} className="btn-secondary logout-btn">
+          <button onClick={() => setNonDtiLogoutConfirm(true)} className="btn-secondary logout-btn">
             Logout
           </button>
         </div>
@@ -448,6 +449,111 @@ function App() {
       <footer className="footer text-muted" style={{ padding: '20px 0', textAlign: 'center', fontSize: '0.9rem' }}>
         &copy; {new Date().getFullYear()} DTI Antique PRICE-Watch. SEC Secure Off-line Synchronized Price Regulatory System.
       </footer>
+
+      {nonDtiLogoutConfirm && (
+        <div
+          className="admin-modal-backdrop"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)', zIndex: 9999 }}
+          onClick={() => setNonDtiLogoutConfirm(false)}
+        >
+          <div
+            className="admin-modal"
+            style={{
+              maxWidth: '380px',
+              width: '90%',
+              margin: '0 auto',
+              borderRadius: '24px',
+              padding: '2rem 1.75rem',
+              background: '#ffffff',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.2)',
+              border: 'none',
+              textAlign: 'center',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                width: '56px',
+                height: '56px',
+                borderRadius: '16px',
+                background: '#eff6ff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 1.25rem',
+                color: '#2563eb',
+              }}
+            >
+              <i className="fa-solid fa-arrow-right-from-bracket" style={{ fontSize: '24px' }} aria-hidden="true" />
+            </div>
+
+            <h2
+              style={{
+                margin: '0 0 0.4rem',
+                fontSize: '1.4rem',
+                fontWeight: 700,
+                color: '#0f172a',
+                textAlign: 'center',
+              }}
+            >
+              Log out?
+            </h2>
+
+            <p
+              style={{
+                margin: '0 0 1.75rem',
+                fontSize: '0.95rem',
+                color: '#64748b',
+                lineHeight: 1.4,
+                textAlign: 'center',
+              }}
+            >
+              You will be signed out of your current session.
+            </p>
+
+            <div style={{ display: 'flex', gap: '0.85rem', width: '100%' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setNonDtiLogoutConfirm(false)}
+                style={{
+                  flex: 1,
+                  padding: '0.75rem 1rem',
+                  borderRadius: '12px',
+                  fontWeight: 700,
+                  fontSize: '0.95rem',
+                  cursor: 'pointer',
+                  textAlign: 'center',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-danger"
+                onClick={() => {
+                  setNonDtiLogoutConfirm(false);
+                  void handleLogout('manual');
+                }}
+                style={{
+                  flex: 1,
+                  padding: '0.75rem 1rem',
+                  borderRadius: '12px',
+                  border: 'none',
+                  background: '#c81e1e',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '0.95rem',
+                  cursor: 'pointer',
+                  textAlign: 'center',
+                }}
+              >
+                Log out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

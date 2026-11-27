@@ -42,14 +42,13 @@ export const ItemReferenceVerdict: React.FC<{ reference?: ItemPriceReference }> 
         )}
       </div>
 
-      {unresolved ? (
+      {unresolved && reference?.label && reference.label !== headline && (
         <span className="consumer-report-verdict-note">
-          {/* The resolver's label sometimes restates the headline; say what to do instead. */}
-          {reference?.label && reference.label !== headline
-            ? reference.label
-            : 'Select the commodity so a reference can be applied.'}
+          {reference.label}
         </span>
-      ) : (
+      )}
+
+      {!unresolved && (
         <div className="consumer-report-verdict-detail">
           <span>
             Receipt {reference?.receipt_unit_price !== null && reference?.receipt_unit_price !== undefined

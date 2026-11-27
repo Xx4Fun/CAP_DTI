@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GisPrice, GisStoreRecord, GisVisit } from '../../types/admin'
-import { MAP_LAYERS, VISIT_REVIEW_METERS, visitDistanceMeters, visitNeedsReview, weekLabel, type LayerContext } from './storeMapUtils'
+import { MAP_LAYERS, VISIT_REVIEW_METERS, visitDistanceMeters, visitNeedsReview, weekLabel, getMondayKey, type LayerContext } from './storeMapUtils'
 
 const store = (overrides: Partial<GisStoreRecord> = {}): GisStoreRecord => ({
   id: 1, store_name: 'Store', address: 'San Jose', latitude: 10.74, longitude: 121.94, is_active: true, is_verified: true, is_public: true,
@@ -102,5 +102,25 @@ describe('weekLabel', () => {
       // Without the end date, it is the Monday plus six days.
       expect(weekLabel('2026-09-14')).toBe('Sep 14 – Sep 20, 2026')
     }
+  })
+})
+
+
+describe('getMondayKey', () => {
+  it('resolves any calendar date to its surveillance week Monday', () => {
+    // Monday itself
+    expect(getMondayKey('2026-10-12')).toBe('2026-10-12')
+    // Midweek (Wednesday)
+    expect(getMondayKey('2026-10-14')).toBe('2026-10-12')
+    // Friday
+    expect(getMondayKey('2026-10-16')).toBe('2026-10-12')
+    // Saturday
+    expect(getMondayKey('2026-10-17')).toBe('2026-10-12')
+    // Sunday (end of cycle)
+    expect(getMondayKey('2026-10-18')).toBe('2026-10-12')
+    // Next cycle Monday
+    expect(getMondayKey('2026-10-19')).toBe('2026-10-19')
+    // Month crossing Sunday
+    expect(getMondayKey('2026-11-01')).toBe('2026-10-26')
   })
 })

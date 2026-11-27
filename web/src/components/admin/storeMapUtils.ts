@@ -163,6 +163,32 @@ export const MAP_LAYERS: Record<LayerId, MapLayer> = {
 }
 
 /** "Sep 28 - Oct 4, 2026" from Manila date strings, read as calendar dates so the browser timezone cannot shift them. */
+/** Resolves any YYYY-MM-DD date string to its Manila surveillance cycle Monday (YYYY-MM-DD). */
+export function getMondayKey(dateStr: string): string {
+  const date = new Date(`${dateStr}T00:00:00Z`)
+  if (isNaN(date.getTime())) return dateStr
+  const day = date.getUTCDay()
+  const diff = day === 0 ? -6 : 1 - day
+  date.setUTCDate(date.getUTCDate() + diff)
+  return date.toISOString().slice(0, 10)
+}
+
+/** Steps a Manila Monday key backward by 7 days. */
+export function getPreviousMondayKey(mondayKey: string): string {
+  const date = new Date(`${mondayKey}T00:00:00Z`)
+  if (isNaN(date.getTime())) return mondayKey
+  date.setUTCDate(date.getUTCDate() - 7)
+  return date.toISOString().slice(0, 10)
+}
+
+/** Steps a Manila Monday key forward by 7 days. */
+export function getNextMondayKey(mondayKey: string): string {
+  const date = new Date(`${mondayKey}T00:00:00Z`)
+  if (isNaN(date.getTime())) return mondayKey
+  date.setUTCDate(date.getUTCDate() + 7)
+  return date.toISOString().slice(0, 10)
+}
+
 export function weekLabel(key: string, endsOn?: string): string {
   const start = new Date(`${key}T00:00:00Z`)
   const end = endsOn ? new Date(`${endsOn}T00:00:00Z`) : new Date(start.getTime() + 6 * 86_400_000)
