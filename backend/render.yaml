@@ -74,3 +74,5 @@ services:
         sync: false
       - key: BREVO_API_KEY
         sync: false
+      - key: DB_KEEPALIVE_TOKEN
+        sync: false

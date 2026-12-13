@@ -74,6 +74,8 @@ class AppServiceProvider extends ServiceProvider
         // Customer PWA compares live as the shopper types; keep it off the OCR and report buckets.
         RateLimiter::for('price-compare', fn (Request $request) => Limit::perMinute(30)->by('price-compare:'.$request->ip()));
 
+        RateLimiter::for('keepalive', fn (Request $request) => Limit::perMinute(6)->by('keepalive:'.$request->ip()));
+
         Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
 
         Sanctum::authenticateAccessTokensUsing(function ($accessToken, bool $isValid): bool {

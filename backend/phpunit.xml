@@ -39,5 +39,6 @@
         <env name="RECEIPT_EXTRACTION_PRODUCTION_APPROVED" value="false" force="true"/>
         <env name="GEMINI_API_KEY" value="test-key" force="true"/>
         <env name="GEMINI_BILLING_ATTESTED" value="" force="true"/>
+        <env name="DB_KEEPALIVE_TOKEN" value="" force="true"/>
     </php>
 </phpunit>

@@ -44,6 +44,7 @@ Route::post('/vendor/login', [VendorAuthController::class, 'login'])->middleware
 Route::post('/vendor/register', [VendorAuthController::class, 'register'])->middleware('throttle:login');
 Route::post('/vendor-invitations/{token}/accept', [VendorInvitationController::class, 'accept']);
 Route::get('/health/ready', [HealthController::class, 'ready'])->middleware('throttle:30,1');
+Route::post('/health/keepalive', [HealthController::class, 'keepalive'])->middleware('throttle:keepalive');
 
 Route::prefix('public')->group(function () {
     Route::get('/config', [PublicPwaController::class, 'config']);

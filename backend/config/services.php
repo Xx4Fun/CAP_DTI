@@ -2,6 +2,11 @@
 
 return [
 
+    'db_keepalive' => [
+        'token' => env('DB_KEEPALIVE_TOKEN'),
+        'stale_minutes' => (int) env('DB_KEEPALIVE_STALE_MINUTES', 15),
+    ],
+
     'receipt_capture' => [
         'enabled' => env('RECEIPT_CONTINUOUS_CAPTURE_ENABLED', false),
         'abandoned_retention_hours' => (int) env('RECEIPT_ABANDONED_CAPTURE_HOURS', 24),
